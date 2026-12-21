@@ -1,0 +1,772 @@
+package io.rungsmith.ignition.gitstudio.designer.ui;
+
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ActionResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
+import io.rungsmith.ignition.gitstudio.designer.client.AsyncRunner;
+import io.rungsmith.ignition.gitstudio.designer.client.GitStudioException;
+
+import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JTable;
+import javax.swing.ListSelectionModel;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.TableCellRenderer;
+import javax.swing.table.TableColumn;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.util.List;
+
+/**
+ * Agent Worktree Review: who is working on what, the Ignition resources they changed compared with the live
+ * Gateway files, a side-by-side "Diff vs Live" and the promote actions (merge / import / switch).
+ */
+public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
+
+    /** Navigation the workspace provides to the review screen. */
+    public interface Callbacks {
+        /** Leaves the review (back to the commit graph). */
+        void close();
+    }
+
+    private final WorkspaceHost host;
+    private final Callbacks callbacks;
+
+    private final JLabel titleLabel = Ui.title("");
+    private final JLabel pathLabel = Ui.mono(Ui.muted(""));
+    private final JPanel badgeRow = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
+    private final JPanel metaRow = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
+    private final Banner conflictBanner = new Banner(Banner.Kind.WARNING);
+    private final JPanel header = Ui.panel(new BorderLayout(0, 8), Ui.Surface.ELEVATED);
+    private final JPanel actionBar = Ui.panel(new WrapRowLayout(10, 6), Ui.Surface.BG);
+    private final JPanel noteBar = Ui.panel(new BorderLayout(8, 0), Ui.Surface.BG);
+
+    private final GitButton applyButton;
+    private final GitButton importButton;
+    private final GitButton switchButton;
+    private final GitButton pushPrButton;
+    private final GitButton lockButton;
+    private final GitButton removeButton;
+    private final GitButton backButton;
+    private final GitButton saveNoteButton;
+    private final GitButton commitButton;
+    private final GitButton commitReadyButton;
+    private final PlaceholderTextField noteField = new PlaceholderTextField("Worktree note or commit message\u2026", 40);
+
+    private final ResourceModel resourceModel = new ResourceModel();
+    private final JTable resourceTable = Ui.table(resourceModel);
+    private final Pill resourceCount = Pill.neutral("0", null);
+    private final DiffViewerPanel diffViewer = new DiffViewerPanel();
+    private final JPanel resourceHeader = Ui.panel(new BorderLayout(), Ui.Surface.ELEVATED);
+    private final ProportionalSplitPane split;
+
+    private AgentWorktreeInfo info;
+    private int diffGeneration;
+
+    public AgentWorktreeReviewPanel(WorkspaceHost host, Callbacks callbacks) {
+        super(new BorderLayout());
+        this.host = host;
+        this.callbacks = callbacks;
+
+        backButton = Ui.button("\u2190 Commit Tree", GitButton.Variant.GHOST, e -> callbacks.close());
+        applyButton = Ui.button("Apply & Merge to Live", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> applyAndMerge());
+        importButton = Ui.button("Import Resources", c -> GitIcons.pull(13, c), GitButton.Variant.DEFAULT, e -> importResources());
+        switchButton = Ui.button("Switch Designer to Branch", c -> GitIcons.branch(13, c), GitButton.Variant.DEFAULT, e -> switchDesigner());
+        pushPrButton = Ui.button("Push & PR", c -> GitIcons.push(13, c), GitButton.Variant.DEFAULT, e -> pushAndPr());
+        lockButton = Ui.button("Lock", c -> GitIcons.lock(13, c), GitButton.Variant.DEFAULT, e -> toggleLock());
+        removeButton = Ui.button("Remove", c -> GitIcons.trash(13, c), GitButton.Variant.DANGER, e -> remove());
+        saveNoteButton = Ui.button("Save Note", GitButton.Variant.GHOST, e -> saveNote());
+        commitButton = Ui.button("Commit", c -> GitIcons.commit(13, c), GitButton.Variant.DEFAULT, e -> commit(false));
+        commitReadyButton = Ui.button("Commit & Mark Ready", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> commit(true));
+        applyButton.setName("applyMergeButton");
+        importButton.setName("importResourcesButton");
+        switchButton.setName("switchDesignerButton");
+        pushPrButton.setName("pushPrButton");
+        pushPrButton.setToolTipText("Push this worktree's branch to the remote and open a pull-request compare link");
+        lockButton.setName("lockButton");
+        removeButton.setName("removeButton");
+
+        // header
+        JPanel titleRow = Ui.panel(new BorderLayout(10, 0), Ui.Surface.NONE);
+        titleRow.add(backButton, BorderLayout.WEST);
+        JPanel titleBox = Ui.panel(new FlowLayout(FlowLayout.LEFT, 10, 0), Ui.Surface.NONE);
+        titleBox.add(badgeRow);
+        titleBox.add(titleLabel);
+        titleRow.add(titleBox, BorderLayout.CENTER);
+        JPanel metaStack = Ui.panel(new BorderLayout(0, 4), Ui.Surface.NONE);
+        metaStack.add(metaRow, BorderLayout.NORTH);
+        conflictBanner.setVisible(false);
+        JPanel headerStack = Ui.panel(new BorderLayout(0, 6), Ui.Surface.NONE);
+        headerStack.add(titleRow, BorderLayout.NORTH);
+        headerStack.add(metaStack, BorderLayout.CENTER);
+        header.add(headerStack, BorderLayout.CENTER);
+
+        // action bar
+        JPanel primary = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
+        primary.add(applyButton);
+        primary.add(importButton);
+        primary.add(switchButton);
+        primary.add(pushPrButton);
+        JPanel secondary = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 8, 0), Ui.Surface.NONE);
+        secondary.add(lockButton);
+        secondary.add(removeButton);
+        actionBar.add(primary, "start");
+        actionBar.add(secondary, "end");
+
+        // note / commit bar
+        JPanel noteButtons = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 6, 0), Ui.Surface.NONE);
+        noteButtons.add(saveNoteButton);
+        noteButtons.add(commitButton);
+        noteButtons.add(commitReadyButton);
+        noteBar.add(noteField, BorderLayout.CENTER);
+        noteBar.add(noteButtons, BorderLayout.EAST);
+
+        JPanel top = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
+        JPanel topStack = Ui.panel(new BoxLayout(new JPanel(), BoxLayout.Y_AXIS), Ui.Surface.NONE);
+        topStack.setLayout(new BoxLayout(topStack, BoxLayout.Y_AXIS));
+        for (JComponent c : new JComponent[] {header, conflictBanner, actionBar, noteBar}) {
+            c.setAlignmentX(Component.LEFT_ALIGNMENT);
+            topStack.add(c);
+        }
+        top.add(topStack, BorderLayout.CENTER);
+        add(top, BorderLayout.NORTH);
+
+        // resource table
+        resourceTable.setAutoCreateColumnsFromModel(false);
+        resourceTable.setRowHeight(32);
+        resourceTable.setName("agentResourceTable");
+        resourceTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        resourceTable.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
+        String[] titles = {"Ignition Resource", "Category", "Vs Live"};
+        int[] widths = {170, 140, 140};
+        ResourceRenderer renderer = new ResourceRenderer();
+        for (int i = 0; i < titles.length; i++) {
+            TableColumn col = new TableColumn(i, widths[i]);
+            col.setHeaderValue(titles[i]);
+            col.setCellRenderer(renderer);
+            resourceTable.addColumn(col);
+        }
+        resourceTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                diffSelectedResource();
+            }
+        });
+        JPanel resLeft = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
+        resLeft.add(Ui.bold(Ui.label("Changed Resources")));
+        resLeft.add(resourceCount);
+        resourceHeader.add(resLeft, BorderLayout.WEST);
+        JScrollPane resScroll = Ui.scroll(resourceTable);
+        Ui.borderless(resScroll);
+        JPanel resPanel = Ui.panel(new BorderLayout(), Ui.Surface.BG);
+        resPanel.add(resourceHeader, BorderLayout.NORTH);
+        resPanel.add(resScroll, BorderLayout.CENTER);
+        resPanel.setMinimumSize(new Dimension(320, 140));
+        diffViewer.setMinimumSize(new Dimension(300, 140));
+        split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, resPanel, diffViewer, 0.38);
+        add(split, BorderLayout.CENTER);
+
+        showNothing();
+        applyTheme();
+    }
+
+    // ------------------------------------------------------------------ data
+
+    /** Displays {@code newInfo} and loads the live diff of its first changed resource. */
+    public void show(AgentWorktreeInfo newInfo) {
+        String previousPath = worktreePath();
+        this.info = newInfo;
+        if (newInfo == null) {
+            showNothing();
+            return;
+        }
+        String agent = AgentUi.agent(newInfo);
+        String status = AgentUi.status(newInfo);
+        WorktreeInfo wt = newInfo.worktree();
+
+        badgeRow.removeAll();
+        badgeRow.add(AgentUi.agentBadge(agent));
+        badgeRow.add(AgentUi.statusBadge(status));
+        titleLabel.setText(AgentUi.task(newInfo));
+
+        metaRow.removeAll();
+        String branch = wt == null || wt.branch() == null ? "(detached)" : wt.branch();
+        metaRow.add(Pill.ofType("LOCAL_BRANCH", branch, GitIcons.branch(11, GitThemePalette.current().pillColors("LOCAL_BRANCH").foreground())));
+        String base = newInfo.meta() == null || newInfo.meta().baseBranch() == null ? "main" : newInfo.meta().baseBranch();
+        metaRow.add(Pill.neutral(newInfo.aheadOfBase() + " ahead of " + base, null));
+        if (wt != null && wt.dirtyCount() > 0) {
+            metaRow.add(Pill.warning(Fmt.plural(wt.dirtyCount(), "uncommitted change"), null));
+        }
+        if (wt != null && wt.locked()) {
+            metaRow.add(Pill.warning("locked", GitIcons.lock(11, GitThemePalette.current().warning())));
+        }
+        if (newInfo.meta() != null && newInfo.meta().updatedEpochSeconds() > 0) {
+            metaRow.add(Ui.muted("updated " + Fmt.relativeTime(newInfo.meta().updatedEpochSeconds())));
+        }
+        metaRow.add(pathLabel);
+        Ui.applyChildren(metaRow);   // freshly added muted labels take the active palette
+        pathLabel.setText(wt == null || wt.path() == null ? "" : wt.path());
+        String note = newInfo.meta() == null ? null : newInfo.meta().note();
+        if (newInfo.worktree() == null || newInfo.worktree().path() == null || !newInfo.worktree().path().equals(previousPath)) {
+            // a live refresh of the same worktree must not clobber what the user is typing
+            noteField.setText(note == null ? "" : note);
+        }
+
+        conflictBanner.setVisible(newInfo.hasConflictsWithLive());
+        conflictBanner.setText("This worktree conflicts with live changes \u2014 review the modified resources before merging.");
+
+        List<WorktreeResourceInfo> resources = newInfo.changedResources() == null ? List.of() : newInfo.changedResources();
+        resourceModel.setRows(resources);
+        resourceCount.setText(String.valueOf(resources.size()));
+        updateButtons();
+        header.revalidate();
+        revalidate();
+        repaint();
+
+        int first = resourceModel.firstNonSame();
+        if (first >= 0) {
+            resourceTable.getSelectionModel().setSelectionInterval(first, first);
+            diffSelectedResource();
+        } else {
+            diffViewer.showMessage("empty", "No resource changes", "This worktree does not change any Ignition resource "
+                + "compared with the live files.", Ui.Tone.MUTED);
+        }
+    }
+
+    private void showNothing() {
+        info = null;
+        badgeRow.removeAll();
+        titleLabel.setText("Select an agent worktree");
+        metaRow.removeAll();
+        conflictBanner.setVisible(false);
+        resourceModel.setRows(List.of());
+        resourceCount.setText("0");
+        diffViewer.showEmpty();
+        updateButtons();
+    }
+
+    public AgentWorktreeInfo current() {
+        return info;
+    }
+
+    private String worktreePath() {
+        return info == null || info.worktree() == null ? null : info.worktree().path();
+    }
+
+    private void updateButtons() {
+        boolean has = info != null && worktreePath() != null;
+        String status = AgentUi.status(info);
+        boolean open = has && !"MERGED".equals(status) && !"ABANDONED".equals(status);
+        applyButton.setEnabled(open);
+        importButton.setEnabled(open && resourceModel.getRowCount() > 0);
+        switchButton.setEnabled(open && info.worktree().branch() != null);
+        pushPrButton.setEnabled(has && info.worktree().branch() != null);
+        boolean locked = has && info.worktree().locked();
+        lockButton.setEnabled(has && !info.worktree().main());
+        lockButton.setText(locked ? "Unlock" : "Lock");
+        lockButton.tinted(c -> locked ? GitIcons.unlock(13, c) : GitIcons.lock(13, c));
+        removeButton.setEnabled(has && !info.worktree().main());
+        saveNoteButton.setEnabled(has);
+        commitButton.setEnabled(has);
+        commitReadyButton.setEnabled(open);
+    }
+
+    // ------------------------------------------------------------------ diff
+
+    /** Loads the live diff of the selected resource into the embedded viewer. */
+    public void diffSelectedResource() {
+        WorktreeResourceInfo res = selectedResource();
+        String path = worktreePath();
+        if (res == null || path == null) {
+            return;
+        }
+        final String repo = host.repoId();
+        final int gen = ++diffGeneration;
+        diffViewer.showLoading(res.displayName());
+        AsyncRunner.run(() -> host.client().diff(repo, res.relativePath(), false, null, path), d -> {
+            if (gen == diffGeneration) {
+                diffViewer.showDiff(d);
+            }
+        }, err -> {
+            if (gen == diffGeneration) {
+                diffViewer.showError(res.displayName(), err.getMessage());
+            }
+        });
+    }
+
+    public WorktreeResourceInfo selectedResource() {
+        int row = resourceTable.getSelectedRow();
+        return row < 0 || row >= resourceModel.rows.size() ? null : resourceModel.rows.get(row);
+    }
+
+    public boolean selectResource(String displayName) {
+        for (int i = 0; i < resourceModel.rows.size(); i++) {
+            if (resourceModel.rows.get(i).displayName().equals(displayName)) {
+                resourceTable.getSelectionModel().setSelectionInterval(i, i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ actions
+
+    private JPanel confirmBody(String message, JCheckBox extra) {
+        JPanel body = Ui.panel(new BorderLayout(0, 10), Ui.Surface.NONE);
+        body.add(Ui.wrapped(message, 400, Ui.Tone.TEXT), BorderLayout.CENTER);
+        if (extra != null) {
+            body.add(extra, BorderLayout.SOUTH);
+        }
+        return body;
+    }
+
+    private void promote(String mode, String title, String message, String okText, String doneMessage, boolean offerCleanup) {
+        String path = worktreePath();
+        if (path == null) {
+            return;
+        }
+        JCheckBox cleanup = offerCleanup ? Ui.checkBox("Remove the worktree after promoting", false) : null;
+        if (!GitDialogs.confirm(host.dialogParent(), title, confirmBody(message, cleanup), okText, false)) {
+            return;
+        }
+        final boolean cleanupWanted = cleanup != null && cleanup.isSelected();
+        final String repo = host.repoId();
+        SafetyDialogHelper.run(host.dialogParent(),
+            force -> host.client().promoteAgentWorktree(repo, path, mode, cleanupWanted, force),
+            r -> {
+                host.afterLiveFilesChanged(r, doneMessage);
+                if (r != null && r.ok() && cleanupWanted) {
+                    callbacks.close();
+                }
+            }, host::onError);
+    }
+
+    public void applyAndMerge() {
+        if (info == null) {
+            return;
+        }
+        String branch = info.worktree().branch() == null ? info.worktree().name() : info.worktree().branch();
+        promote("merge", "Apply & Merge to Live",
+            "Merge " + branch + " into the live branch? The Gateway rescans and the open Designer project is reloaded "
+                + "when it has no unsaved edits.", "Apply & Merge", "Merged " + branch + " into live", true);
+    }
+
+    public void importResources() {
+        if (info == null) {
+            return;
+        }
+        promote("import", "Import Resources",
+            "Copy the " + Fmt.plural(resourceModel.getRowCount(), "changed resource") + " of "
+                + info.worktree().name() + " into the live Gateway files? Existing live files for these resources are "
+                + "overwritten.", "Import Resources", "Imported resources from " + info.worktree().name(), false);
+    }
+
+    public void switchDesigner() {
+        if (info == null || info.worktree().branch() == null) {
+            return;
+        }
+        String branch = info.worktree().branch();
+        promote("switch", "Switch Designer to Branch",
+            "Check out " + branch + " in the live repository so this Designer shows the agent's work?",
+            "Switch", "Switched live files to " + branch, false);
+    }
+
+    /** Result of the Push &amp; PR flow (push response, PR link, remote). */
+    private record PrResult(ActionResponse push, PrLinkInfo link, String remote) {}
+
+    private PrLinkInfo lastPrLink;
+    private String lastPrUrl;
+
+    /**
+     * Pushes the worktree branch to the remote (origin preferred), asks the Gateway for the provider compare URL
+     * ({@code pr.link}) and shows it in a dialog with Open in Browser / Copy URL.
+     */
+    public void pushAndPr() {
+        if (info == null || worktreePath() == null || info.worktree().branch() == null) {
+            return;
+        }
+        final String repo = host.repoId();
+        final String branch = info.worktree().branch();
+        final String base = info.meta() == null || info.meta().baseBranch() == null ? "main" : info.meta().baseBranch();
+        AsyncRunner.run(() -> {
+            List<RemoteInfo> remotes = host.client().remotes(repo);
+            String remote = null;
+            if (remotes != null) {
+                for (RemoteInfo r : remotes) {
+                    if ("origin".equals(r.name())) {
+                        remote = r.name();
+                    }
+                }
+                if (remote == null && !remotes.isEmpty()) {
+                    remote = remotes.get(0).name();
+                }
+            }
+            if (remote == null) {
+                throw new GitStudioException("No remote configured \u2014 add one in Sync & Remotes first");
+            }
+            ActionResponse push = host.client().push(repo, remote, branch, true, false);
+            if (push == null || !push.ok()) {
+                return new PrResult(push, null, remote);
+            }
+            PrLinkInfo link;
+            try {
+                link = host.client().prLink(repo, branch, base, remote);
+            } catch (RuntimeException ex) {
+                link = null;   // older Gateway without pr.link: the push still succeeded
+            }
+            return new PrResult(push, link, remote);
+        }, result -> {
+            if (result.push() == null || !result.push().ok()) {
+                host.reportResult(result.push(), "Pushed " + branch);
+                return;
+            }
+            host.reportResult(result.push(), "Pushed " + branch + " to " + result.remote());
+            lastPrLink = result.link();
+            PrLinkInfo link = result.link();
+            if (link == null || !link.supported() || link.compareUrl() == null || link.compareUrl().isBlank()) {
+                host.toast(WorkspaceHost.ToastKind.WARNING, "Pushed " + branch + " \u2014 no pull-request link for this remote"
+                    + (link != null && link.notes() != null && !link.notes().isBlank() ? " (" + link.notes() + ")" : ""));
+                return;
+            }
+            showPrDialog(link);
+        }, host::onError);
+    }
+
+    private void showPrDialog(PrLinkInfo link) {
+        lastPrUrl = link.compareUrl();
+        boolean canBrowse = canBrowse();
+        JPanel body = Ui.panel(new BorderLayout(0, 10), Ui.Surface.NONE);
+        JPanel head = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
+        head.add(Ui.bold(Ui.label("Branch pushed \u2014 open a pull request")));
+        head.add(Pill.accent(link.provider() == null ? "git" : link.provider(), null));
+        body.add(head, BorderLayout.NORTH);
+        javax.swing.JTextField url = new javax.swing.JTextField(link.compareUrl(), 38);
+        url.setEditable(false);
+        url.setName("prUrlField");
+        url.setCaretPosition(0);
+        JPanel urlRow = Ui.panel(new BorderLayout(8, 0), Ui.Surface.NONE);
+        urlRow.add(url, BorderLayout.CENTER);
+        GitButton copy = Ui.button("Copy URL", GitButton.Variant.DEFAULT, e -> copyToClipboard(link.compareUrl()));
+        copy.setName("copyPrUrlButton");
+        urlRow.add(copy, BorderLayout.EAST);
+        JPanel mid = Ui.panel(new BorderLayout(0, 6), Ui.Surface.NONE);
+        String detail = link.branch() + " \u2192 " + (link.baseBranch() == null ? "main" : link.baseBranch())
+            + (link.remoteName() == null ? "" : "  \u00b7  remote " + link.remoteName());
+        mid.add(Ui.mono(Ui.muted(detail)), BorderLayout.NORTH);
+        mid.add(urlRow, BorderLayout.CENTER);
+        body.add(mid, BorderLayout.CENTER);
+        if (!canBrowse) {
+            body.add(Ui.wrapped("No browser is available on this machine \u2014 the URL is copied to the clipboard instead.",
+                420, Ui.Tone.MUTED), BorderLayout.SOUTH);
+        }
+        boolean ok = GitDialogs.confirm(host.dialogParent(), "Push & PR", body, canBrowse ? "Open in Browser" : "Copy URL", false);
+        if (ok) {
+            openOrCopy(link.compareUrl());
+        }
+    }
+
+    private static boolean canBrowse() {
+        try {
+            return java.awt.Desktop.isDesktopSupported() && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE);
+        } catch (RuntimeException | java.awt.AWTError ex) {
+            return false;
+        }
+    }
+
+    /** Opens {@code url} in the system browser (Desktop.browse) or copies it to the clipboard when unsupported. */
+    void openOrCopy(String url) {
+        if (canBrowse()) {
+            try {
+                java.awt.Desktop.getDesktop().browse(java.net.URI.create(url));
+                host.toast(WorkspaceHost.ToastKind.SUCCESS, "Opened the pull-request page");
+                return;
+            } catch (java.io.IOException | RuntimeException ex) {
+                // fall through to clipboard
+            }
+        }
+        copyToClipboard(url);
+    }
+
+    private void copyToClipboard(String text) {
+        try {
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard()
+                .setContents(new java.awt.datatransfer.StringSelection(text), null);
+            host.toast(WorkspaceHost.ToastKind.SUCCESS, "Copied the pull-request URL");
+        } catch (RuntimeException | java.awt.AWTError ex) {
+            host.toast(WorkspaceHost.ToastKind.WARNING, "Clipboard unavailable \u2014 " + text);
+        }
+    }
+
+    public PrLinkInfo lastPrLink() {
+        return lastPrLink;
+    }
+
+    public String lastPrUrl() {
+        return lastPrUrl;
+    }
+
+    public GitButton getPushPrButton() {
+        return pushPrButton;
+    }
+
+    public void toggleLock() {
+        if (info == null || worktreePath() == null || info.worktree().main()) {
+            return;
+        }
+        WorktreeInfo wt = info.worktree();
+        String repo = host.repoId();
+        if (wt.locked()) {
+            AsyncRunner.run(() -> host.client().unlockWorktree(repo, wt.path()),
+                r -> after(r, "Unlocked " + wt.name()), host::onError);
+            return;
+        }
+        String reason = GitDialogs.promptText(host.dialogParent(), "Lock worktree", "Reason", "Under review", "Lock");
+        if (reason == null) {
+            return;
+        }
+        AsyncRunner.run(() -> host.client().lockWorktree(repo, wt.path(), reason),
+            r -> after(r, "Locked " + wt.name()), host::onError);
+    }
+
+    public void remove() {
+        if (info == null || worktreePath() == null || info.worktree().main()) {
+            return;
+        }
+        WorktreeInfo wt = info.worktree();
+        if (wt.locked()) {
+            host.toast(WorkspaceHost.ToastKind.WARNING, wt.name() + " is locked \u2014 unlock it before removing");
+            return;
+        }
+        String detail = wt.dirtyCount() > 0
+            ? " It has " + Fmt.plural(wt.dirtyCount(), "uncommitted change") + " that will be lost." : "";
+        if (!GitDialogs.confirmText(host.dialogParent(), "Remove worktree",
+            "Remove worktree \u201c" + wt.name() + "\u201d and its checkout directory?" + detail, "Remove", true)) {
+            return;
+        }
+        String repo = host.repoId();
+        boolean force = wt.dirtyCount() > 0;
+        AsyncRunner.run(() -> host.client().removeWorktree(repo, wt.path(), force), r -> {
+            after(r, "Removed worktree " + wt.name());
+            if (r != null && r.ok()) {
+                callbacks.close();
+            }
+        }, host::onError);
+    }
+
+    public void saveNote() {
+        if (info == null || worktreePath() == null) {
+            return;
+        }
+        String repo = host.repoId();
+        String path = worktreePath();
+        String status = AgentUi.status(info);
+        String note = noteField.getText().trim();
+        AsyncRunner.run(() -> host.client().setAgentWorktreeStatus(repo, path, status, note),
+            r -> after(r, "Saved worktree note"), host::onError);
+    }
+
+    public void commit(boolean markReady) {
+        if (info == null || worktreePath() == null) {
+            return;
+        }
+        String message = noteField.getText().trim();
+        if (message.isEmpty()) {
+            host.toast(WorkspaceHost.ToastKind.INFO, "Enter a commit message first");
+            return;
+        }
+        String repo = host.repoId();
+        String path = worktreePath();
+        SafetyDialogHelper.run(host.dialogParent(),
+            force -> host.client().commitAgentWorktree(repo, path, message, null, null, markReady, force),
+            r -> after(r, markReady ? "Committed and marked READY" : "Committed in worktree"), host::onError);
+    }
+
+    private void after(ActionResponse r, String ok) {
+        host.reportResult(r, ok);
+        if (r != null && r.ok()) {
+            host.refreshAll();
+        }
+    }
+
+    // ------------------------------------------------------------------ test accessors
+
+    public GitButton getApplyButton() {
+        return applyButton;
+    }
+
+    public GitButton getImportButton() {
+        return importButton;
+    }
+
+    public GitButton getSwitchButton() {
+        return switchButton;
+    }
+
+    public GitButton getLockButton() {
+        return lockButton;
+    }
+
+    public GitButton getRemoveButton() {
+        return removeButton;
+    }
+
+    public GitButton getCommitReadyButton() {
+        return commitReadyButton;
+    }
+
+    public PlaceholderTextField getNoteField() {
+        return noteField;
+    }
+
+    public JTable getResourceTable() {
+        return resourceTable;
+    }
+
+    public DiffViewerPanel getDiffViewer() {
+        return diffViewer;
+    }
+
+    public String getTitleText() {
+        return titleLabel.getText();
+    }
+
+    public Banner getConflictBanner() {
+        return conflictBanner;
+    }
+
+    public void dispose() {
+        diffViewer.dispose();
+    }
+
+    @Override
+    public void applyTheme() {
+        GitThemePalette p = GitThemePalette.current();
+        setOpaque(true);
+        setBackground(p.bg());
+        header.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(p.border()), Ui.pad(10, 14, 12, 14)));
+        actionBar.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(p.border()), Ui.pad(9, 14, 9, 14)));
+        noteBar.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(p.border()), Ui.pad(8, 14, 8, 14)));
+        resourceHeader.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(p.border()), Ui.pad(7, 12, 7, 12)));
+        Ui.applyChildren(this);
+        resourceTable.setRowHeight(32);
+        repaint();
+    }
+
+    // ------------------------------------------------------------------ model + renderer
+
+    private static final class ResourceModel extends AbstractTableModel {
+        private List<WorktreeResourceInfo> rows = List.of();
+
+        void setRows(List<WorktreeResourceInfo> rows) {
+            this.rows = rows == null ? List.of() : rows;
+            fireTableDataChanged();
+        }
+
+        int firstNonSame() {
+            for (int i = 0; i < rows.size(); i++) {
+                if (!"SAME".equals(rows.get(i).liveComparison())) {
+                    return i;
+                }
+            }
+            return rows.isEmpty() ? -1 : 0;
+        }
+
+        @Override public int getRowCount() { return rows.size(); }
+
+        @Override public int getColumnCount() { return 3; }
+
+        @Override
+        public Object getValueAt(int row, int column) {
+            return rows.get(row);
+        }
+    }
+
+    static GitThemePalette.PillColors comparisonColors(GitThemePalette p, String comparison) {
+        return switch (comparison == null ? "" : comparison) {
+            case "SAME" -> new GitThemePalette.PillColors(Ui.blend(p.success(), p.surface(), 0.14f), p.success(), p.success());
+            case "MODIFIED" -> new GitThemePalette.PillColors(p.warningBg(), p.warningBorder(), p.warning());
+            case "ONLY_IN_WORKTREE" -> new GitThemePalette.PillColors(p.accentBg(), p.accent(), p.accent());
+            case "ONLY_IN_LIVE" -> new GitThemePalette.PillColors(p.dangerBg(), p.dangerBorder(), p.danger());
+            default -> new GitThemePalette.PillColors(p.surfaceElevated(), p.border(), p.textMuted());
+        };
+    }
+
+    static String comparisonLabel(String comparison) {
+        return switch (comparison == null ? "" : comparison) {
+            case "SAME" -> "Same";
+            case "MODIFIED" -> "Modified";
+            case "ONLY_IN_WORKTREE" -> "New";
+            case "ONLY_IN_LIVE" -> "Only in live";
+            default -> comparison == null ? "" : comparison;
+        };
+    }
+
+    private static final class ResourceRenderer extends JComponent implements TableCellRenderer {
+        private WorktreeResourceInfo res;
+        private int column;
+        private boolean selected;
+        private Color background = Color.WHITE;
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            this.res = (WorktreeResourceInfo) value;
+            this.column = column;
+            this.selected = isSelected;
+            GitThemePalette p = GitThemePalette.current();
+            this.background = isSelected ? p.selectionBg()
+                : row % 2 == 0 ? p.surface() : Ui.blend(p.bg(), p.surface(), 0.4f);
+            return this;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            GitThemePalette p = GitThemePalette.current();
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                Ui.aa(g2);
+                g2.setColor(background);
+                g2.fillRect(0, 0, getWidth(), getHeight());
+                if (res == null) {
+                    return;
+                }
+                int h = getHeight();
+                int x = 10;
+                Font pillFont = GitThemePalette.uiFont(Font.BOLD, 10.5f);
+                switch (column) {
+                    case 0 -> {
+                        g2.setFont(GitThemePalette.uiFont(Font.BOLD, 12f));
+                        FontMetrics fm = g2.getFontMetrics();
+                        g2.setColor(selected ? p.selectionFg() : p.text());
+                        g2.drawString(Ui.ellipsizeEnd(fm, res.displayName(), getWidth() - 20), x,
+                            (h - fm.getHeight()) / 2 + fm.getAscent());
+                    }
+                    case 1 -> {
+                        Color cat = FileTree.categoryColor(p, res.category());
+                        Ui.drawPill(g2, x, (h - 18) / 2, 18, res.category() == null ? "" : res.category(), null,
+                            new GitThemePalette.PillColors(Ui.blend(cat, p.surface(), 0.16f), cat, cat), pillFont);
+                    }
+                    default -> Ui.drawPill(g2, x, (h - 18) / 2, 18, comparisonLabel(res.liveComparison()), null,
+                        comparisonColors(p, res.liveComparison()), pillFont);
+                }
+            } finally {
+                g2.dispose();
+            }
+        }
+    }
+}

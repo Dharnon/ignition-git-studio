@@ -1,0 +1,20 @@
+[versions]
+ignition = "8.3.6"
+java = "17"
+modl = "0.5.0"
+jgit = "7.1.0.202411261347-r"
+javaDiffUtils = "4.18"
+junit = "5.11.4"
+
+[plugins]
+modl = { id = "io.ia.sdk.modl", version.ref = "modl" }
+
+[libraries]
+ignition-common = { module = "com.inductiveautomation.ignitionsdk:ignition-common", version.ref = "ignition" }
+ignition-gateway = { module = "com.inductiveautomation.ignitionsdk:gateway-api", version.ref = "ignition" }
+ignition-designer = { module = "com.inductiveautomation.ignitionsdk:designer-api", version.ref = "ignition" }
+jgit = { module = "org.eclipse.jgit:org.eclipse.jgit", version.ref = "jgit" }
+jgit-ssh-apache = { module = "org.eclipse.jgit:org.eclipse.jgit.ssh.apache", version.ref = "jgit" }
+java-diff-utils = { module = "io.github.java-diff-utils:java-diff-utils", version.ref = "javaDiffUtils" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }

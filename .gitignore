@@ -1,0 +1,15 @@
+.gradle/
+build/
+**/build/
+**/node_modules/
+**/dist-standalone/
+*.modl
+*.p12
+*.p7b
+*.jks
+*.key
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

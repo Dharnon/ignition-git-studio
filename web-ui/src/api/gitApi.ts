@@ -163,6 +163,9 @@ async function apiPost<T = ActionResponse>(
   let resp = await doPost(token);
 
   if (resp.status === 403) {
+    // An explicit policy denial cannot be fixed by retrying with a fresh CSRF token.
+    const denial = await resp.clone().json().catch(() => null);
+    if (denial?.code === "RBAC_DENIED") return denial as T;
     token = await fetchCsrfToken(true);
     resp = await doPost(token);
   }
@@ -450,14 +453,18 @@ export const gitApi = {
     repoId: string,
     remote?: string,
     branch?: string,
-    force = false,
-    setUpstream = false
+    { force = false, forceWithLease = false, setUpstream = false }: {
+      force?: boolean;
+      forceWithLease?: boolean;
+      setUpstream?: boolean;
+    } = {}
   ): Promise<ActionResponse> =>
     apiPost<ActionResponse>("/remote/push", {
       repoId,
       remote: remote || undefined,
       branch: branch || undefined,
       force,
+      forceWithLease,
       setUpstream,
     }),
 

@@ -43,7 +43,7 @@ import java.util.function.Supplier;
 /**
  * The Git Studio workbench with a responsive layout. Docked on the Designer's LEFT side (next to the Project Browser)
  * it behaves like a VS Code "Source Control" sidebar: width &lt; {@value #COMPACT_MAX_WIDTH}px shows the
- * <b>compact sidebar</b> (slim header + collapsible AGENT WORKTREES / CHANGES / BRANCHES / COMMITS sections that open
+ * <b>compact sidebar</b> (slim header + collapsible Agent worktrees / Changes / Branches / Commits sections that open
  * dialogs for reviews, diffs and commit details); width &ge; {@value #COMPACT_MAX_WIDTH}px shows the full
  * <b>expanded 3-pane workbench</b> &mdash; a sidebar plus a center area with the commit graph, the changes + diff, the
  * agent worktree review or the Visual Merge Conflict Resolver. Only {@link GitThemePalette} colours are applied
@@ -147,6 +147,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
     private ConflictListResponse conflicts;
     private StatusResponse compactStatus;
     private GraphResponse compactGraph;
+    private final List<ReviewWindow> reviews = new ArrayList<>();
     private final List<java.lang.ref.WeakReference<Window>> openWindows = new ArrayList<>();
 
     public GitStudioWorkspacePanel(GitStudioClient client) {
@@ -174,14 +175,14 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
 
         syncButton = Ui.button("Sync & Remotes", c -> GitIcons.fetch(13, c), GitButton.Variant.DEFAULT, e -> showSyncDialog());
         rescanButton = Ui.button("Rescan", c -> GitIcons.refresh(13, c), GitButton.Variant.DEFAULT, e -> triggerRescan());
-        refreshButton = Ui.button("Refresh", c -> GitIcons.refresh(13, c), GitButton.Variant.PRIMARY, e -> refreshAll());
+        refreshButton = Ui.button("Refresh", c -> GitIcons.refresh(13, c), GitButton.Variant.DEFAULT, e -> refreshAll());
         reloadProjectButton = Ui.button("Reload Designer Project", c -> GitIcons.refresh(12, c), GitButton.Variant.PRIMARY,
             e -> reloadDesignerProject());
         syncIconButton = Ui.button("", c -> GitIcons.fetch(14, c), GitButton.Variant.GHOST, e -> showSyncDialog());
         rescanIconButton = Ui.button("", c -> GitIcons.refresh(14, c), GitButton.Variant.GHOST, e -> triggerRescan());
         expandIconButton = Ui.button("", c -> GitIcons.expand(14, c), GitButton.Variant.GHOST, e -> popOut());
         themeIconButton = Ui.button("", c -> GitIcons.theme(14, c), GitButton.Variant.GHOST, e -> cycleTheme());
-        resolveConflictsButton = Ui.button("Resolve Merge Conflicts", c -> GitIcons.warning(13, c), GitButton.Variant.DANGER,
+        resolveConflictsButton = Ui.button("Resolve Merge Conflicts", GitButton.Variant.DANGER,
             e -> openConflictResolver());
         syncIconButton.setToolTipText("Sync & Remotes");
         rescanIconButton.setToolTipText("Rescan the Gateway");
@@ -270,11 +271,11 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         }
 
         // center views
-        GitButton back = Ui.button("\u2190 Commit Tree", GitButton.Variant.GHOST, e -> showView(VIEW_GRAPH));
+        GitButton back = Ui.button("Commit tree", GitButton.Variant.GHOST, e -> showView(VIEW_GRAPH));
         back.setName("backToGraph");
         JPanel backLeft = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
         backLeft.add(back);
-        backLeft.add(Ui.bold(Ui.label("Working Tree Changes")));
+        backLeft.add(Ui.bold(Ui.label("Working tree changes")));
         changesBackBar.add(backLeft, BorderLayout.WEST);
         changesHost.add(changesBackBar, BorderLayout.NORTH);
         changesHost.add(changesPanel, BorderLayout.CENTER);
@@ -377,6 +378,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
             return;
         }
         layoutMode = mode;
+        updateConflictBannerVisibility();
         modeCards.show(modePanel, mode == LayoutMode.COMPACT ? MODE_COMPACT : MODE_EXPANDED);
         buildTopBar(mode == LayoutMode.COMPACT);
         applyTheme();
@@ -411,7 +413,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         if (compact) {
             topBar.setLayout(new BorderLayout(0, 6));
             JPanel row1 = Ui.panel(new BorderLayout(6, 0), Ui.Surface.NONE);
-            row1.add(new JLabel(GitIcons.gitLogo(16)), BorderLayout.WEST);
+            row1.add(new JLabel(GitIcons.sidebar(16)), BorderLayout.WEST);
             row1.add(repoCombo, BorderLayout.CENTER);
             JPanel icons = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 1, 0), Ui.Surface.NONE);
             icons.add(syncIconButton);
@@ -601,6 +603,9 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
             if (target == null || findRepo(repos, target) == null) {
                 target = preferredRepoId(repos);
             }
+            if (!java.util.Objects.equals(repoId, target)) {
+                closeReviews();
+            }
             repoId = target;
             RepoSummary selected = findRepo(repos, target);
             if (selected != null) {
@@ -647,6 +652,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         if (id == null || id.equals(repoId)) {
             return;
         }
+        closeReviews();
         repoId = id;
         reviewPath = null;
         graphPanel.clearSelection();
@@ -727,7 +733,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
             try {
                 a = client.agentWorktrees(repo);
             } catch (RuntimeException ex) {
-                a = List.of();   // older Gateway module without the agent API
+                a = null;   // A failed lookup is not evidence that a worktree was removed.
             }
             ConflictListResponse c;
             try {
@@ -745,13 +751,23 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
                     // best effort: the compact sections stay empty
                 }
             }
-            return new SidebarData(b == null ? List.of() : b, a == null ? List.of() : a, c, st, gr);
+            return new SidebarData(b == null ? List.of() : b, a, c, st, gr);
         }, data -> {
-            if (disposed || gen != sidebarGeneration) {
+            if (disposed || gen != sidebarGeneration || !repo.equals(repoId)) {
                 return;
             }
             branches = data.branches();
-            agents = data.agents();
+            if (data.agents() != null) {
+                agents = data.agents();
+                for (ReviewWindow review : reviews) {
+                    AgentWorktreeInfo fresh = findAgent(review.path);
+                    if (fresh == null) {
+                        review.panel.showCleanedUp();
+                    } else {
+                        review.panel.show(fresh);
+                    }
+                }
+            }
             sidebar.setBranches(branches);
             sidebar.setAgents(agents);
             compactSidebar.setBranches(branches);
@@ -764,7 +780,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
             }
             applyConflicts(data.conflicts());
             pushWidgetState();
-            if (VIEW_REVIEW.equals(currentView) && reviewPath != null) {
+            if (data.agents() != null && VIEW_REVIEW.equals(currentView) && reviewPath != null) {
                 AgentWorktreeInfo fresh = findAgent(reviewPath);
                 if (fresh == null) {
                     showView(VIEW_GRAPH);
@@ -777,7 +793,11 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         });
     }
 
-    /** Shows / hides the prominent red "Resolve N Merge Conflicts" banner. */
+    private void updateConflictBannerVisibility() {
+        boolean resolverVisible = !isCompact() && VIEW_CONFLICTS.equals(currentView);
+        conflictBanner.setVisible(!resolverVisible && (conflictCount > 0 || merging));
+    }
+
     private void applyConflicts(ConflictListResponse response) {
         this.conflicts = response;
         int n = response == null || response.conflicts() == null ? 0 : response.conflicts().size();
@@ -789,16 +809,13 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
             conflictBanner.setText("Merge conflicts");
             resolveConflictsButton.setText("Resolve " + n + (n == 1 ? " Merge Conflict" : " Merge Conflicts"));
             resolveConflictsButton.setVariant(GitButton.Variant.DANGER);
-            conflictBanner.setVisible(true);
         } else if (mergingNow) {
             conflictBanner.setKind(Banner.Kind.WARNING);
             conflictBanner.setText("Merge in progress");
             resolveConflictsButton.setText("Complete Merge");
             resolveConflictsButton.setVariant(GitButton.Variant.PRIMARY);
-            conflictBanner.setVisible(true);
-        } else {
-            conflictBanner.setVisible(false);
         }
+        updateConflictBannerVisibility();
         if (VIEW_CONFLICTS.equals(currentView)) {
             conflictPanel.setConflicts(response);
         }
@@ -854,6 +871,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
     public void showView(String view) {
         String target = VIEW_CHANGES.equals(view) || VIEW_REVIEW.equals(view) || VIEW_CONFLICTS.equals(view) ? view : VIEW_GRAPH;
         currentView = target;
+        updateConflictBannerVisibility();
         viewCards.show(viewPanel, target);
         sidebar.setChangesViewActive(VIEW_CHANGES.equals(target));
         if (!VIEW_REVIEW.equals(target)) {
@@ -1007,15 +1025,44 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
 
     /** Agent Worktree Review in its own window (compact sidebar: click an agent). */
     public AgentWorktreeReviewPanel openReviewDialog(AgentWorktreeInfo info) {
-        Window[] holder = new Window[1];
-        AgentWorktreeReviewPanel panel = new AgentWorktreeReviewPanel(this, () -> {
-            if (holder[0] != null) {
-                holder[0].dispose();
+        if (disposed || info == null || info.worktree() == null || info.worktree().path() == null) {
+            return null;
+        }
+        ReviewWindow review = new ReviewWindow(info);
+        reviews.add(review);
+        return review.panel;
+    }
+
+    private final class ReviewWindow {
+        private final String path;
+        private final AgentWorktreeReviewPanel panel;
+        private final Window window;
+
+        ReviewWindow(AgentWorktreeInfo info) {
+            path = info.worktree().path();
+            panel = new AgentWorktreeReviewPanel(GitStudioWorkspacePanel.this, this::close, true);
+            panel.show(info);
+            window = showPanelWindow("Agent Worktree \u2014 " + AgentUi.task(info), panel, DIALOG_REVIEW, this::detach);
+        }
+
+        void close() {
+            detach();
+            if (window != null) {
+                window.dispose();
             }
-        });
-        panel.show(info);
-        holder[0] = showPanelWindow("Agent Worktree \u2014 " + AgentUi.task(info), panel, DIALOG_REVIEW, panel::dispose);
-        return panel;
+        }
+
+        void detach() {
+            if (reviews.remove(this)) {
+                panel.dispose();
+            }
+        }
+    }
+
+    private void closeReviews() {
+        // Review actions use the host's current repository. Never carry them across a switch.
+        List.copyOf(reviews).forEach(ReviewWindow::close);
+        agents = List.of();
     }
 
     /** Diff of a changed file in its own window (compact sidebar: click a file). */
@@ -1385,6 +1432,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         protectedPill.setIcon(GitIcons.lock(11, p.danger()));
         rescanPill.setIcon(GitIcons.refresh(11, p.success()));
         statusBarWidget.applyTheme();
+        reviews.forEach(review -> review.panel.applyTheme());
         repaint();
     }
 
@@ -1407,6 +1455,7 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         graphPanel.dispose();
         changesPanel.dispose();
         worktreesPanel.dispose();
+        closeReviews();
         reviewPanel.dispose();
         conflictPanel.dispose();
         for (java.lang.ref.WeakReference<Window> ref : new ArrayList<>(openWindows)) {

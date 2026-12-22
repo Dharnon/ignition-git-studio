@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { DiffLine, DiffResponse, InlineSpan, SemanticChange, SemanticDiffResponse } from "../types/git";
 import { copyToClipboard, parseInlineSpans } from "../utils/format";
 import { tokenizeLine } from "../utils/syntaxHighlight";
-import { IconAlert, IconClose, IconCopy, IconFile, IconRefresh } from "./Icons";
-import { shortenShas } from "./shared";
+import { IconCheck, IconArrowRight, IconAlert, IconClose, IconCopy, IconFile, IconRefresh } from "./Icons";
+import { displayLabel, shortenShas } from "./shared";
 
 export type DiffMode = "semantic" | "split" | "unified";
 
@@ -41,13 +41,13 @@ interface DiffViewerProps {
 /* ---------------------------------------------------------------- */
 
 const SEM_KINDS: Record<string, { cls: string; label: string }> = {
-  ADDED: { cls: "is-added", label: "ADDED" },
-  REMOVED: { cls: "is-removed", label: "REMOVED" },
-  MODIFIED: { cls: "is-modified", label: "MODIFIED" },
-  BINDING: { cls: "is-binding", label: "BINDING" },
+  ADDED: { cls: "is-added", label: "Added" },
+  REMOVED: { cls: "is-removed", label: "Removed" },
+  MODIFIED: { cls: "is-modified", label: "Modified" },
+  BINDING: { cls: "is-binding", label: "Binding" },
 };
 
-const semKindOf = (k: string) => SEM_KINDS[(k || "").toUpperCase()] || { cls: "is-modified", label: (k || "CHANGE").toUpperCase() };
+const semKindOf = (k: string) => SEM_KINDS[(k || "").toUpperCase()] || { cls: "is-modified", label: displayLabel(k || "Change") };
 
 const SemanticValue: React.FC<{ value: string; tone: "old" | "new" }> = ({ value, tone }) => (
   <code className={`igs-sem-val is-${tone}`} title={value}>
@@ -66,7 +66,7 @@ const SemanticRow: React.FC<{ change: SemanticChange }> = ({ change }) => {
       <div className="igs-sem-main">
         <div className="igs-sem-line">
           {crumbs.length > 0 && (
-            <span className="igs-sem-crumb igs-mono" title={change.target}>
+            <span className="igs-sem-crumb" title={change.target}>
               {crumbs.map((c, i) => (
                 <React.Fragment key={i}>
                   {i > 0 && <span className="igs-sem-crumb-sep">/</span>}
@@ -80,12 +80,12 @@ const SemanticRow: React.FC<{ change: SemanticChange }> = ({ change }) => {
               {change.property}
             </code>
           )}
+          {change.summary && <span className="igs-sem-summary">{change.summary}</span>}
         </div>
-        {change.summary && <div className="igs-sem-summary">{change.summary}</div>}
         {(hasOld || hasNew) && (
           <div className="igs-sem-values igs-mono">
             {hasOld && <SemanticValue value={change.oldValue as string} tone="old" />}
-            {hasOld && hasNew && <span className="igs-sem-arrow">→</span>}
+            {hasOld && hasNew && <span className="igs-sem-arrow"><IconArrowRight size={14} /></span>}
             {hasNew && <SemanticValue value={change.newValue as string} tone="new" />}
           </div>
         )}
@@ -119,22 +119,13 @@ const SemanticPane: React.FC<{
       </div>
     );
   }
-  const counts = semantic.changes.reduce<Record<string, number>>((acc, c) => {
-    const key = semKindOf(c.kind).label;
-    acc[key] = (acc[key] || 0) + 1;
-    return acc;
-  }, {});
   return (
     <div className="igs-sem">
       <div className="igs-sem-head">
-        <span className="igs-sem-type">{semantic.resourceType || "JSON"}</span>
+        <span className="igs-sem-type">{displayLabel(semantic.resourceType || "JSON")}</span>
         <span className="igs-sem-headline">{semantic.headline}</span>
-        <span className="igs-sem-counts">
-          {Object.entries(counts).map(([label, n]) => (
-            <span key={label} className={`igs-sem-count ${semKindOf(label).cls}`}>
-              {n} {label.toLowerCase()}
-            </span>
-          ))}
+        <span className="igs-sem-count">
+          {semantic.changes.length} {semantic.changes.length === 1 ? "change" : "changes"}
         </span>
       </div>
       {semantic.changes.length === 0 ? (
@@ -371,7 +362,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
             <IconAlert size={20} />
           </span>
           <span style={{ color: "var(--igs-text-muted)" }}>Could not load diff</span>
-          <span className="igs-mono" style={{ fontSize: 11.5 }}>
+          <span style={{ fontSize: 11.5 }}>
             {error}
           </span>
           {onRetry && (
@@ -410,7 +401,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         <div className="igs-diff-title">
           <IconFile size={13} />
           <span className="igs-diff-path igs-mono" title={diff.path}>
-            {diff.path}
+            {diff.path.split("/").slice(-3).join("/")}
           </span>
           <button
             type="button"
@@ -420,7 +411,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
             aria-label="Copy path"
           >
             {copied ? (
-              <span style={{ color: "var(--igs-success)", fontSize: 11 }}>✓</span>
+              <IconCheck size={14} />
             ) : (
               <IconCopy size={12} />
             )}
@@ -434,8 +425,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
             </span>
           </span>
           {lang !== "text" && (
-            <span className="igs-scope-pill igs-mono" title="Syntax language">
-              {lang}
+            <span className="igs-scope-pill" title="Syntax language">
+              {displayLabel(lang)}
             </span>
           )}
           {loading && <IconRefresh size={12} className="igs-spin" />}
@@ -452,11 +443,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                 title={semantic?.headline || "Ignition-aware structural diff (components, props, bindings)"}
               >
                 Semantic
-                {semLoading ? (
-                  <IconRefresh size={10} className="igs-spin" />
-                ) : semanticUseful ? (
-                  <span className="igs-sem-toggle-count">{semantic!.changes.length}</span>
-                ) : null}
+                {semLoading && <IconRefresh size={10} className="igs-spin" />}
               </button>
             )}
             <button
@@ -490,12 +477,12 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         </div>
       </div>
 
-      <div className="igs-diff-banner is-info igs-diff-sides" title={`${diff.oldLabel || "a"} → ${diff.newLabel || "b"}`}>
-        <span className="igs-mono igs-truncate" style={{ color: "var(--igs-danger)" }}>
+      <div className="igs-diff-banner is-info igs-diff-sides" title={`${diff.oldLabel || "a"} to ${diff.newLabel || "b"}`}>
+        <span className="igs-truncate" style={{ color: "var(--igs-danger)" }}>
           − {shortenShas(diff.oldLabel || "a")}
         </span>
-        <span style={{ opacity: 0.6, flexShrink: 0 }}>→</span>
-        <span className="igs-mono igs-truncate" style={{ color: "var(--igs-success)" }}>
+        <span style={{ opacity: 0.6, flexShrink: 0 }}><IconArrowRight size={14} /></span>
+        <span className="igs-truncate" style={{ color: "var(--igs-success)" }}>
           + {shortenShas(diff.newLabel || "b")}
         </span>
         {contextLabel && (

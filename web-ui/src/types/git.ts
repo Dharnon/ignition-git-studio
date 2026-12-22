@@ -273,6 +273,8 @@ export type ActionCode =
   | "WARNING_DESIGNERS_CONNECTED"
   | "WARNING_SENSITIVE"
   | "PROTECTED_MODE"
+  | "RBAC_DENIED"
+  | "INVALID_JSON"
   | "ERROR"
   | "MERGE_CONFLICT"
   | string;

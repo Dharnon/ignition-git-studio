@@ -67,6 +67,10 @@ export const Modal: React.FC<ModalProps> = ({
   );
 };
 
+export function canOverride(response: ActionResponse): boolean {
+  return response.code === "WARNING_DESIGNERS_CONNECTED" || response.code === "WARNING_SENSITIVE";
+}
+
 interface SafetyWarningModalProps {
   response: ActionResponse;
   actionLabel: string;
@@ -84,24 +88,30 @@ export const SafetyWarningModal: React.FC<SafetyWarningModalProps> = ({
 }) => {
   const isDesigners = response.code === "WARNING_DESIGNERS_CONNECTED";
   const isSensitive = response.code === "WARNING_SENSITIVE";
+  const isDenied = response.code === "RBAC_DENIED";
+  const invalidJson = response.code === "INVALID_JSON";
   const isProtected = response.code === "PROTECTED_MODE";
 
   const designers: DesignerSessionInfo[] = response.activeDesigners || [];
   const blockedPaths: string[] = response.blockedPaths || [];
 
-  const title = isDesigners
-    ? "Active Designers Connected"
+  const title = isDenied
+    ? "Permission denied"
+    : invalidJson
+    ? "Invalid JSON"
+    : isDesigners
+    ? "Active Designers connected"
     : isSensitive
-    ? "Sensitive Ignition Files Blocked"
+    ? "Sensitive Ignition files blocked"
     : isProtected
-    ? "Protected Deployment Mode"
-    : "Action Blocked";
+    ? "Protected deployment mode"
+    : "Action blocked";
 
   return (
     <Modal
       title={title}
       icon={
-        isProtected ? (
+        isProtected || isDenied ? (
           <IconShield size={16} />
         ) : isDesigners ? (
           <IconUsers size={16} />
@@ -114,16 +124,16 @@ export const SafetyWarningModal: React.FC<SafetyWarningModalProps> = ({
       footer={
         <>
           <button type="button" className="igs-btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {canOverride(response) ? "Cancel" : "Close"}
           </button>
-          {onForceProceed && !isProtected && (
+          {onForceProceed && canOverride(response) && (
             <button
               type="button"
               className="igs-btn igs-btn-warning"
               onClick={onForceProceed}
               disabled={busy}
             >
-              {busy ? "Executing..." : "Proceed Anyway (Force)"}
+              {busy ? "Executing..." : "Proceed anyway (Force)"}
             </button>
           )}
         </>
@@ -138,16 +148,16 @@ export const SafetyWarningModal: React.FC<SafetyWarningModalProps> = ({
 
       {isDesigners && (
         <div className="igs-field">
-          <label>Connected Designer Sessions ({designers.length})</label>
+          <label>Connected Designer sessions ({designers.length})</label>
           {designers.length > 0 ? (
             <ul className="igs-warning-list">
               {designers.map((d) => (
                 <li key={d.sessionId}>
                   <span>
                     <strong>{d.username}</strong> — project{" "}
-                    <span className="igs-mono">{d.projectName || "(none)"}</span>
+                    <span>{d.projectName || "(none)"}</span>
                   </span>
-                  <span className="igs-mono" style={{ color: "var(--igs-text-dim)", fontSize: 11 }}>
+                  <span style={{ color: "var(--igs-text-dim)", fontSize: 11 }}>
                     {d.remoteAddress}
                   </span>
                 </li>
@@ -164,10 +174,10 @@ export const SafetyWarningModal: React.FC<SafetyWarningModalProps> = ({
 
       {isSensitive && blockedPaths.length > 0 && (
         <div className="igs-field">
-          <label>Blocked Sensitive Paths ({blockedPaths.length})</label>
+          <label>Blocked sensitive paths ({blockedPaths.length})</label>
           <ul className="igs-warning-list">
             {blockedPaths.map((p) => (
-              <li key={p} className="igs-mono" style={{ color: "var(--igs-danger)" }}>
+              <li key={p} style={{ color: "var(--igs-danger)" }}>
                 {p}
               </li>
             ))}
@@ -179,6 +189,8 @@ export const SafetyWarningModal: React.FC<SafetyWarningModalProps> = ({
         </div>
       )}
 
+      {isDenied && <div className="igs-field-hint">Ask a Gateway administrator for permission to perform this action.</div>}
+      {invalidJson && <div className="igs-field-hint">Correct the JSON syntax before saving.</div>}
       {isProtected && (
         <div className="igs-field-hint">
           This Gateway is running in a protected deployment mode. Destructive Git mutations on the

@@ -8,6 +8,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/gitStudio.css";
+import { IconAlert, IconChevronDown, IconChevronRight, IconRefresh, IconUsers } from "./components/Icons";
 import { GitStudioApp } from "./App";
 import {
   connectedDesignerCount,
@@ -29,15 +30,18 @@ function refreshApp(): void {
 }
 
 const DemoPanel: React.FC = () => {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [designers, setDesigners] = useState(connectedDesignerCount);
   const [mergeNote, setMergeNote] = useState<string | null>(null);
   const btn: React.CSSProperties = {
-    font: "500 11.5px -apple-system, Segoe UI, sans-serif",
+    font: "inherit",
     padding: "5px 9px",
     borderRadius: 5,
-    border: "1px solid #3a4250",
-    background: "#232a35",
+    border: 0,
+    background: "rgba(255,255,255,0.06)",
+    display: "flex",
+    alignItems: "center",
+    gap: 5,
     color: "#e6edf3",
     cursor: "pointer",
     textAlign: "left",
@@ -46,15 +50,15 @@ const DemoPanel: React.FC = () => {
     <div
       style={{
         position: "fixed",
-        left: 12,
+        right: 12,
         bottom: 12,
         zIndex: 9999,
         background: "rgba(20,23,28,0.94)",
-        border: "1px solid #3a4250",
+        border: 0,
         borderRadius: 8,
         padding: open ? 10 : 6,
         color: "#9aa4b2",
-        font: "12px -apple-system, Segoe UI, sans-serif",
+        font: '12px "Inter Variable", "Inter", "Switzer", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         display: "flex",
         flexDirection: "column",
         gap: 6,
@@ -62,8 +66,8 @@ const DemoPanel: React.FC = () => {
         maxWidth: 250,
       }}
     >
-      <button type="button" style={{ ...btn, background: "transparent", border: "none", padding: 0, color: "#7dd3fc", fontWeight: 700 }} onClick={() => setOpen(!open)}>
-        {open ? "▾" : "▸"} Standalone preview (mock Gateway)
+      <button type="button" style={{ ...btn, background: "transparent", border: "none", padding: 0, color: "#ddd", fontWeight: 500 }} onClick={() => setOpen(!open)}>
+        {open ? <IconChevronDown /> : <IconChevronRight />} Demo
       </button>
       {open && (
         <>
@@ -73,18 +77,18 @@ const DemoPanel: React.FC = () => {
             style={btn}
             onClick={() => setDesigners(toggleDesigners())}
           >
-            {designers ? `● ${designers} Designers connected — disconnect` : "○ No Designers — connect 2"}
+            <IconUsers /> {designers ? `${designers} Designers connected — disconnect` : "No Designers — connect 2"}
           </button>
           <button
             type="button"
-            style={{ ...btn, borderColor: "#7f2d2d", color: "#fca5a5" }}
+            style={{ ...btn, color: "#fca5a5" }}
             onClick={() => {
               setMergeNote(startDemoMergeConflict());
               refreshApp();
             }}
             title="Merges agent/claude/alarm-banner-kpi into main, which also changed AlarmBanner"
           >
-            ⚠ Simulate merge conflict (AlarmBanner)
+            <IconAlert /> Simulate merge conflict (AlarmBanner)
           </button>
           {mergeNote && <span style={{ fontSize: 11, color: "#fca5a5" }}>{mergeNote} — use the red sidebar banner.</span>}
           <button
@@ -95,11 +99,11 @@ const DemoPanel: React.FC = () => {
               window.location.reload();
             }}
           >
-            ↺ Reset demo data
+            <IconRefresh /> Reset demo data
           </button>
-          <span style={{ fontSize: 11 }}>Changes view → stage the MES_DB config to see the sensitive-file guard.</span>
+          <span style={{ fontSize: 11 }}>Changes view - stage the MES_DB config to see the sensitive-file guard.</span>
           <span style={{ fontSize: 11 }}>
-            Claude worktree → “Apply &amp; Merge to Live” also hits the conflict; select a view.json for the Semantic diff.
+            Claude worktree - “Apply &amp; Merge to Live” also hits the conflict; select a view.json for the Semantic diff.
           </span>
         </>
       )}

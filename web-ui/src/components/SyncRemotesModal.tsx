@@ -67,7 +67,7 @@ const StashesCard: React.FC<{
             })
           }
         >
-          <IconStash size={12} /> Stash Changes
+          <IconStash size={12} /> Stash changes
         </button>
       </div>
       {stashes.length === 0 ? (
@@ -79,7 +79,7 @@ const StashesCard: React.FC<{
           <tbody>
             {stashes.map((s) => (
               <tr key={s.ref}>
-                <td className="igs-mono" style={{ width: 90, color: "var(--igs-text-dim)", fontSize: 11.5 }}>
+                <td style={{ width: 90, color: "var(--igs-text-dim)", fontSize: 11.5 }}>
                   {s.ref}
                 </td>
                 <td>{s.message}</td>
@@ -106,10 +106,10 @@ const StashesCard: React.FC<{
                       aria-label={`Drop ${s.ref}`}
                       onClick={() =>
                         onConfirm({
-                          title: "Drop Stash",
+                          title: "Drop stash",
                           message: (
                             <>
-                              Permanently delete <span className="igs-mono">{s.ref}</span> “{s.message}”?
+                              Permanently delete <span>{s.ref}</span> “{s.message}”?
                             </>
                           ),
                           confirmLabel: "Drop",

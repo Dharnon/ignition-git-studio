@@ -4,6 +4,7 @@ import static io.rungsmith.ignition.gitstudio.common.Constants.*;
 import static io.rungsmith.ignition.gitstudio.gateway.engine.EngineSupport.*;
 
 import com.inductiveautomation.ignition.common.gson.*;
+import com.inductiveautomation.ignition.common.model.ApplicationScope;
 
 import io.rungsmith.ignition.gitstudio.common.*;
 import io.rungsmith.ignition.gitstudio.common.ignition.IgnitionResourceClassifier;
@@ -19,10 +20,34 @@ import java.util.concurrent.*;
 import java.util.concurrent.locks.*;
 
 public final class GitStudioService {
+    public record CallerContext(String actor, String actorHost, int scope, boolean apiTokenAuth) {}
+
+    private static final CallerContext SYSTEM =
+            new CallerContext("system", "", ApplicationScope.GATEWAY, false);
+
+    public static final Set<String> READ_ACTIONS = Set.of(
+            "overview", "status", "graph", "commit.detail", "branches", "worktrees",
+            "worktree.resources", "diff", "stashes", "remotes", "conflicts.list", "ssh.list",
+            "diff.semantic", "pr.link", "agent.manifest", "agent.worktrees", "agent.listFiles",
+            "agent.readFile");
+    public static final Set<String> WRITE_ACTIONS = Set.of(
+            "repo.init", "stage", "unstage", "discard", "commit", "branch.create", "branch.checkout",
+            "branch.delete", "branch.merge", "commit.cherryPick", "commit.revert", "commit.restoreFile",
+            "tag.create", "worktree.add", "worktree.remove", "worktree.lock", "worktree.unlock",
+            "worktree.prune", "worktree.importResource", "stash.push", "stash.pop", "stash.drop",
+            "remote.add", "remote.remove", "remote.fetch", "remote.pull", "remote.push", "rescan",
+            "conflicts.resolve", "conflicts.complete", "conflicts.abort", "ssh.generate", "ssh.import",
+            "ssh.delete", "agent.claim", "agent.status", "agent.commit", "agent.promote",
+            "agent.writeFile", "agent.deleteFile");
+
     public static final Map<String, String> AGENT_ROUTES = Map.of(
             "agent.manifest", "/api/agent/manifest",
             "agent.worktrees", "/api/agent/worktrees",
             "agent.claim", "/api/agent/worktree/claim",
+            "agent.listFiles", "/api/agent/worktree/files",
+            "agent.readFile", "/api/agent/worktree/file",
+            "agent.writeFile", "/api/agent/worktree/file",
+            "agent.deleteFile", "/api/agent/worktree/delete-file",
             "agent.status", "/api/agent/worktree/status",
             "agent.commit", "/api/agent/worktree/commit",
             "agent.promote", "/api/agent/worktree/promote");
@@ -160,16 +185,63 @@ public final class GitStudioService {
     }
 
     public String dispatch(String action, String json) {
+        return dispatch(action, json, SYSTEM);
+    }
+
+    public String dispatch(String action, String json, CallerContext caller) {
         try {
-            return GitJson.toJson(execute(action, GitJson.fromJson(json, JsonObject.class)));
+            return GitJson.toJson(execute(action, GitJson.fromJson(json, JsonObject.class), caller));
         } catch (Exception ex) {
             return GitJson.toJson(error(safeMessage(ex)));
         }
     }
 
     public Object execute(String action, JsonObject json) throws Exception {
+        return execute(action, json, SYSTEM);
+    }
+
+    public Object execute(String action, JsonObject json, CallerContext caller) throws Exception {
         required(action);
         Args a = new Args(json == null ? new JsonObject() : json);
+        if (!READ_ACTIONS.contains(action) && !WRITE_ACTIONS.contains(action))
+            throw new IllegalArgumentException("Unknown action");
+        // Audit only known repository IDs, registered actions and result codes. Request payloads
+        // and exception messages may contain credentials, commit messages or file contents.
+        boolean mutation = WRITE_ACTIONS.contains(action);
+        String target = GATEWAY_DATA_REPO_ID;
+        String code = "ERROR";
+        boolean ok = false;
+        try {
+            Path repo = null;
+            if (!action.startsWith("ssh.") && !action.equals("overview") && !action.equals("agent.manifest")) {
+                String id = Objects.requireNonNullElse(a.s("repoId"), GATEWAY_DATA_REPO_ID);
+                repo = repos().get(id);
+                if (repo == null) throw new IllegalArgumentException("Unknown repository");
+                target = id;
+            }
+            if (mutation && (!action.equals("branch.create") || a.b("checkout"))) {
+                String denial = guard.checkLiveMutationPolicy(caller.actor(), caller.apiTokenAuth(), action);
+                if (denial != null) {
+                    code = "RBAC_DENIED";
+                    return new ActionResponse(false, denial, code, null, false, List.of(), List.of());
+                }
+            }
+            Object result = run(action, a, target, repo);
+            if (result instanceof ActionResponse response) {
+                code = response.code();
+                ok = response.ok();
+            } else {
+                code = "OK";
+                ok = true;
+            }
+            return result;
+        } finally {
+            if (mutation) guard.recordAudit(caller.actor(), caller.actorHost(), caller.scope(), action,
+                    target, code, ok, "RBAC_DENIED".equals(code));
+        }
+    }
+
+    private Object run(String action, Args a, String id, Path p) throws Exception {
         if (action.startsWith("ssh.")) {
             return switch (action) {
                 case "ssh.list" -> store.listSshKeys();
@@ -187,16 +259,13 @@ public final class GitStudioService {
         if ("agent.manifest".equals(action)) {
             var ids = repos().entrySet().stream().filter(r -> e.isRepository(r.getValue()))
                     .map(Map.Entry::getKey).toList();
-            return new AgentManifestResponse("0.3.0", API_BASE_PATH, "X-Ignition-API-Token",
+            return new AgentManifestResponse("0.4.0", API_BASE_PATH, "X-Ignition-API-Token",
                     base.toString(), ids, AGENT_ROUTES.values().stream().sorted().toList(),
                     "Send your API token on each request. POST claim with repoId, agentName and task. "
-                    + "Edit files under worktree.worktree.path on the Gateway host. POST commit with "
+                    + "Use GET files and GET/POST file under agent/worktree with worktreePath. POST commit with "
                     + "worktreePath, message and markReady=true. Review GET worktrees and GET diff "
                     + "before POST promote with mode=merge. Include repoId throughout.");
         }
-        String id = Objects.requireNonNullElse(a.s("repoId"), GATEWAY_DATA_REPO_ID);
-        Path p = repos().get(id);
-        if (p == null) throw new IllegalArgumentException("Unknown repository");
         var lock = locks.computeIfAbsent(id, k -> new ReentrantLock());
         lock.lock();
         try {
@@ -221,6 +290,7 @@ public final class GitStudioService {
                 || !t.equals(t.normalize())
                 || !t.startsWith(base)
                 || t.getNameCount() != base.getNameCount() + 2
+                || !Files.isDirectory(t, LinkOption.NOFOLLOW_LINKS)
                 || !t.toRealPath().equals(t))
             throw new IllegalArgumentException("Invalid worktree");
         return e.listWorktrees(p).stream()
@@ -462,6 +532,21 @@ public final class GitStudioService {
                     if (!wt.main()) agents.add(agentInfo(p, wt, status));
                 return agents;
             }
+            case "agent.listFiles":
+                return WorktreeFiles.list(tree(p, a), a.s("prefix"));
+            case "agent.readFile":
+                return WorktreeFiles.read(tree(p, a), required(a.s("path")));
+            case "agent.writeFile":
+            case "agent.deleteFile": {
+                Path root = tree(p, a);
+                String path = required(a.s("path"));
+                ActionResponse blocked = action.equals("agent.writeFile")
+                        ? WorktreeFiles.write(root, path, a.raw("content"), a.b("allowInvalidJson"))
+                        : WorktreeFiles.delete(root, path);
+                if (blocked != null) return blocked;
+                guard.notifyDesigners();
+                break;
+            }
             case "agent.claim":
                 return claim(p, id, a);
             case "agent.status": {
@@ -513,6 +598,10 @@ public final class GitStudioService {
                 file(p, path);
                 if (IgnitionResourceClassifier.sensitiveReason(path) != null)
                     throw new IllegalArgumentException("Sensitive content is unavailable");
+                if ("MANUAL".equals(a.s("strategy")) && !a.b("allowInvalidJson")) {
+                    var invalid = WorktreeFiles.validateJson(path, a.raw("content"));
+                    if (invalid != null) return invalid;
+                }
                 detail = Integer.toString(e.resolveConflict(p, path, a.s("strategy"), a.raw("content")));
                 break;
             }
@@ -726,7 +815,7 @@ public final class GitStudioService {
                                                 remote,
                                                 a.s("branch"),
                                                 a.b("setUpstream"),
-                                                force || a.b("forceWithLease"),
+                                                a.b("forceWithLease"),
                                                 auth);
                             };
                     break;

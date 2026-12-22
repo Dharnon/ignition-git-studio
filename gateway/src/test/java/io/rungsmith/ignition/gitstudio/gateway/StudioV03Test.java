@@ -91,8 +91,15 @@ class StudioV03Test {
         assertEquals("MERGE_CONFLICT", action("branch.merge", args).code());
         assertEquals("2", action("conflicts.resolve", Map.of("path", "a.txt", "strategy", "OURS")).detail());
         assertEquals("1", action("conflicts.resolve", Map.of("path", "b.txt", "strategy", "THEIRS")).detail());
-        assertEquals("0", action("conflicts.resolve",
-                Map.of("path", "project.json", "strategy", "MANUAL", "content", "")).detail());
+        String unresolved = Files.readString(repo.resolve("project.json"));
+        for (String invalid : List.of("{", "", "unquoted")) {
+            assertEquals("INVALID_JSON", action("conflicts.resolve",
+                    Map.of("path", "project.json", "strategy", "MANUAL", "content", invalid)).code());
+            assertEquals(unresolved, Files.readString(repo.resolve("project.json")));
+            assertEquals(1, e.listConflicts(repo, "").conflicts().size());
+        }
+        assertEquals("0", action("conflicts.resolve", Map.of(
+                "path", "project.json", "strategy", "MANUAL", "content", "", "allowInvalidJson", true)).detail());
         assertTrue(e.listConflicts(repo, "").merging());
         connected.set(true);
         assertEquals("WARNING_DESIGNERS_CONNECTED", action("conflicts.complete", Map.of()).code());

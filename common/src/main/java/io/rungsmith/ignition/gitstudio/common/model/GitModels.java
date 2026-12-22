@@ -9,6 +9,12 @@ public final class GitModels {
     private GitModels() {
     }
 
+    public record WorktreeFileEntry(String path, long sizeBytes, String category, boolean binary) {}
+
+    public record WorktreeFileContent(
+        String worktreePath, String path, String content, boolean exists, boolean binary, long sizeBytes
+    ) {}
+
     public record EngineCapabilities(
         String engineType,      // "NATIVE_CLI" or "JGIT_EMBEDDED"
         String gitVersion,

@@ -59,7 +59,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
     public static final String SECTION_COMMITS = "commits";
 
     private static final int HEADER_H = 28;
-    private static final int FILE_ROW = 24;
+    private static final int FILE_ROW = 22;
     private static final int COMMIT_ROW = 44;
 
     /** Actions the compact sidebar delegates to the workspace. */
@@ -139,7 +139,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
         });
         GitButton claim = Ui.button("+ Claim", GitButton.Variant.GHOST, e -> callbacks.claimAgent());
         claim.setName("compactClaimButton");
-        addSection(SECTION_AGENTS, "Agent Worktrees", 70, 0.9, bodyScroll(agentList), claim);
+        addSection(SECTION_AGENTS, "Agent worktrees", 76, 0.9, bodyScroll(agentList), claim);
 
         // ---- changes
         commitButton = Ui.button("Commit", c -> GitIcons.commit(12, c), GitButton.Variant.PRIMARY, e -> submitCommit());
@@ -303,7 +303,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
         branchList.repaint();
     }
 
-    /** Builds the Ignition-grouped Staged Changes / Changes rows from {@code status}. */
+    /** Builds the Ignition-grouped Staged changes / Changes rows from {@code status}. */
     public void setStatus(StatusResponse status) {
         changeModel.clear();
         stagedCount = 0;
@@ -319,7 +319,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
             }
             stagedCount = staged.size();
             changedCount = staged.size() + unstaged.size();
-            addChangeBlock("Staged Changes", staged, true);
+            addChangeBlock("Staged changes", staged, true);
             addChangeBlock("Changes", unstaged, false);
         }
         sections.get(SECTION_CHANGES).setCount(String.valueOf(changedCount));
@@ -433,7 +433,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
 
     public String sectionTitle(String key) {
         Section s = sections.get(key);
-        return s == null ? null : s.title.toUpperCase();
+        return s == null ? null : s.title;
     }
 
     public String sectionCount(String key) {
@@ -640,7 +640,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
         }
     }
 
-    /** One collapsible section: chevron + UPPERCASE title + count pill + actions, then the body. */
+    /** One collapsible section: chevron + title + count pill + actions, then the body. */
     private final class Section extends JPanel implements Themed {
         final String key;
         final String title;
@@ -663,7 +663,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
             setOpaque(false);
             setName("section-" + key);
 
-            titleLabel = Ui.bold(Ui.label(title.toUpperCase(), Ui.Tone.MUTED));
+            titleLabel = Ui.bold(Ui.label(title, Ui.Tone.MUTED));
             Ui.size(titleLabel, Ui.Size.SMALL);
             JPanel left = Ui.panel(new FlowLayout(FlowLayout.LEFT, 6, 0), Ui.Surface.NONE);
             left.add(chevron);
@@ -720,8 +720,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
         @Override
         public void applyTheme() {
             GitThemePalette p = GitThemePalette.current();
-            head.setBorder(javax.swing.BorderFactory.createCompoundBorder(
-                javax.swing.BorderFactory.createMatteBorder(1, 0, 1, 0, p.border()), Ui.pad(0, 6, 0, 6)));
+            head.setBorder(Ui.pad(0, 6, 0, 6));
             Ui.applyChildren(this);
             updateChevron();
             setBackground(p.bg());
@@ -858,7 +857,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
             String letter = Fmt.statusLetter(row.status());
             int right = w - 36;
             g2.setColor(tone);
-            g2.drawString(letter, right - sfm.stringWidth(letter) + 22, (h - sfm.getHeight()) / 2 + sfm.getAscent());
+            g2.drawString(letter, right - sfm.stringWidth(letter), (h - sfm.getHeight()) / 2 + sfm.getAscent());
             if (f.sensitive()) {
                 GitIcons.lock(11, p.warning()).paintIcon(this, g2, right - 6 - 14, (h - 11) / 2);
                 right -= 18;
@@ -908,6 +907,9 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus,
                                                        int rowIndex, int column) {
             this.row = value instanceof GraphRow gr ? gr : null;
+            setToolTipText(this.row == null ? null : this.row.commit().subject() + "  "
+                + String.join(", ", CommitGraphPanel.SubjectCellRenderer.orderedBadges(this.row.commit())
+                    .stream().map(RefBadge::name).toList()));
             this.selected = isSelected;
             this.background = CommitGraphPanel.rowBackground(table, rowIndex, isSelected, row, GitThemePalette.current());
             return this;
@@ -926,7 +928,7 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
                 }
                 int w = getWidth();
                 CommitInfo c = row.commit();
-                g2.setFont(GitThemePalette.uiFont(row.head() ? Font.BOLD : Font.PLAIN, 12.5f));
+                g2.setFont(GitThemePalette.uiFont(row.head() ? Font.BOLD : Font.PLAIN, 11f));
                 FontMetrics fm = g2.getFontMetrics();
                 g2.setColor(selected ? p.selectionFg() : p.text());
                 g2.drawString(Ui.ellipsizeEnd(fm, c.subject(), Math.max(20, w - 14)), 4, 6 + fm.getAscent());
@@ -937,28 +939,28 @@ public final class CompactSidebarPanel extends JPanel implements Themed {
                 FontMetrics pfm = g2.getFontMetrics(pillFont);
                 List<RefBadge> badges = CommitGraphPanel.SubjectCellRenderer.orderedBadges(c);
                 int shown = 0;
-                int limit = Math.max(60, w - 70);
+                Font metaFont = GitThemePalette.uiFont(Font.PLAIN, 11f);
+                String meta = (c.authorName() == null ? "" : c.authorName()) + " \u00b7 " + Fmt.relativeTime(c.authorEpochSeconds());
+                int limit = w - g2.getFontMetrics(metaFont).stringWidth(meta) - 16;
                 for (RefBadge b : badges) {
                     GitThemePalette.PillColors colors = p.pillColors(b.type());
                     String label = "HEAD".equals(b.type()) ? "HEAD" : b.name();
-                    int maxLabel = Math.max(36, (limit - x) - 16);
-                    String shownLabel = Ui.ellipsizeEnd(pfm, label, Math.min(maxLabel, 120));
-                    int pw = Ui.pillWidth(pfm, shownLabel, null);
-                    if (x + pw > limit && shown > 0) {
+                    int pw = Ui.pillWidth(pfm, label, null);
+                    int reserve = shown + 1 < badges.size() ? pfm.stringWidth("+" + (badges.size() - shown - 1)) + 6 : 0;
+                    if (x + pw + reserve > limit) {
                         g2.setFont(pillFont);
                         g2.setColor(selected ? p.selectionFg() : p.textMuted());
                         g2.drawString("+" + (badges.size() - shown), x, y2 + (16 - pfm.getHeight()) / 2 + pfm.getAscent());
                         x += pfm.stringWidth("+" + (badges.size() - shown)) + 6;
                         break;
                     }
-                    Ui.drawPill(g2, x, y2, 16, shownLabel, null, colors, pillFont);
+                    Ui.drawPill(g2, x, y2, 16, label, null, colors, pillFont);
                     x += pw + 4;
                     shown++;
                 }
-                g2.setFont(GitThemePalette.uiFont(Font.PLAIN, 11f));
+                g2.setFont(metaFont);
                 FontMetrics mfm = g2.getFontMetrics();
                 g2.setColor(selected ? Ui.blend(p.selectionFg(), p.selectionBg(), 0.75f) : p.textMuted());
-                String meta = (c.authorName() == null ? "" : c.authorName()) + " \u00b7 " + Fmt.relativeTime(c.authorEpochSeconds());
                 g2.drawString(Ui.ellipsizeEnd(mfm, (shown > 0 ? "  " : "") + meta, Math.max(10, w - x - 6)), x,
                     y2 + (16 - mfm.getHeight()) / 2 + mfm.getAscent());
             } finally {

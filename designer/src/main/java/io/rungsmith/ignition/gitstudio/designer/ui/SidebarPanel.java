@@ -29,14 +29,14 @@ import java.awt.geom.Ellipse2D;
 import java.util.List;
 
 /**
- * Left sidebar (~255px) of the 3-pane workbench: working tree status + quick commit, agent worktrees and local
+ * Left sidebar (255–380px) of the 3-pane workbench: working tree status + quick commit, agent worktrees and local
  * branches with one-click switching.
  */
 public final class SidebarPanel extends JPanel implements Themed {
 
     public static final int WIDTH = 255;
-    static final int AGENT_ROW = 58;
-    static final int BRANCH_ROW = 28;
+    static final int AGENT_ROW = 50;
+    static final int BRANCH_ROW = 25;
     static final int SWITCH_ZONE = 58;
 
     /** Actions the sidebar delegates to the workspace. */
@@ -107,7 +107,7 @@ public final class SidebarPanel extends JPanel implements Themed {
         commitRow.add(commitButton, BorderLayout.EAST);
         commitRow.setBorder(Ui.pad(0, 10, 10, 10));
         JPanel working = Ui.panel(new BorderLayout(0, 6), Ui.Surface.NONE);
-        workingHeader = header("Working Tree", null, null);
+        workingHeader = header("Working tree", null, null);
         working.add(workingHeader, BorderLayout.NORTH);
         JPanel workingBody = Ui.panel(new BorderLayout(0, 6), Ui.Surface.NONE);
         workingBody.add(workingTreeRow, BorderLayout.NORTH);
@@ -140,7 +140,7 @@ public final class SidebarPanel extends JPanel implements Themed {
         });
         GitButton claimButton = Ui.button("+ Claim", GitButton.Variant.GHOST, e -> callbacks.claimAgent());
         claimButton.setName("claimButton");
-        agentHeader = header("Agent Worktrees", agentCount, claimButton);
+        agentHeader = header("Agent worktrees", agentCount, claimButton);
         JScrollPane agentScroll = Ui.scroll(agentList);
         Ui.borderless(agentScroll);
         JPanel agents = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
@@ -191,7 +191,6 @@ public final class SidebarPanel extends JPanel implements Themed {
         add(working, BorderLayout.NORTH);
         add(lower, BorderLayout.CENTER);
 
-        setPreferredSize(new Dimension(WIDTH, 400));
         setMinimumSize(new Dimension(WIDTH, 200));
         updateCommitButton();
         applyTheme();
@@ -220,7 +219,7 @@ public final class SidebarPanel extends JPanel implements Themed {
     private JPanel header(String title, Pill count, GitButton action) {
         JPanel head = Ui.panel(new BorderLayout(6, 0), Ui.Surface.NONE);
         JPanel left = Ui.panel(new FlowLayout(FlowLayout.LEFT, 6, 0), Ui.Surface.NONE);
-        JLabel label = Ui.label(title.toUpperCase(), Ui.Tone.MUTED);
+        JLabel label = Ui.label(title, Ui.Tone.MUTED);
         Ui.bold(label);
         Ui.size(label, Ui.Size.SMALL);
         left.add(label);
@@ -334,8 +333,14 @@ public final class SidebarPanel extends JPanel implements Themed {
         return branchModel.size();
     }
 
+    @Override
+    public Dimension getPreferredSize() {
+        int room = getParent() == null ? 0 : getParent().getWidth() - 1150;
+        return new Dimension(Math.max(WIDTH, Math.min(380, room)), 400);
+    }
+
     public String workingTreeText() {
-        return changed > 0 ? "\u25cf " + changed + " changed" : "\u2713 Clean";
+        return changed > 0 ? changed + " changed" : "Clean";
     }
 
     /** Opens the review for the agent at {@code index} (test / keyboard helper). */
@@ -403,7 +408,7 @@ public final class SidebarPanel extends JPanel implements Themed {
                 g2.setFont(GitThemePalette.uiFont(Font.PLAIN, 11f));
                 fm = g2.getFontMetrics();
                 g2.setColor(p.textMuted());
-                String hint = dirty ? "View changes & diff \u203a" : "Nothing to commit";
+                String hint = dirty ? "View changes & diff" : "Nothing to commit";
                 g2.drawString(hint, w - 12 - fm.stringWidth(hint), (h - fm.getHeight()) / 2 + fm.getAscent());
             } finally {
                 g2.dispose();
@@ -455,11 +460,12 @@ public final class SidebarPanel extends JPanel implements Themed {
                 g2.drawString(Ui.ellipsizeEnd(fm, AgentUi.task(info), w - x - 10), x, 8 + (17 - fm.getHeight()) / 2 + fm.getAscent());
 
                 // line 2: branch (left) · resource count + status (right)
-                int y2 = 34;
+                int y2 = 28;
                 Font pf = GitThemePalette.uiFont(Font.BOLD, 10f);
                 FontMetrics pfm = g2.getFontMetrics(pf);
-                int statusW = Ui.pillWidth(pfm, status, null);
-                Ui.drawPill(g2, w - 10 - statusW, y2, 17, status, null, AgentUi.statusPill(p, status), pf);
+                String label = Fmt.sentenceCase(status);
+                int statusW = Ui.pillWidth(pfm, label, null);
+                Ui.drawPill(g2, w - 10 - statusW, y2, 17, label, null, AgentUi.statusPill(p, status), pf);
 
                 int resources = info.changedResources() == null ? 0 : info.changedResources().size();
                 String res = resources + (resources == 1 ? " resource" : " resources");

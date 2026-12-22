@@ -75,7 +75,9 @@ public final class SemanticDiffView extends JPanel implements Themed {
             headline.setText("");
             items = List.of();
         } else {
-            headline.setText(response.headline() == null ? "" : response.headline());
+            headline.setText(response.resourceType() == null || response.resourceType().isBlank()
+                ? response.headline() : response.resourceType());
+            headline.setToolTipText(response.headline());
             Map<String, List<SemanticChange>> groups = new LinkedHashMap<>();
             if (response.changes() != null) {
                 for (SemanticChange c : response.changes()) {
@@ -88,9 +90,6 @@ public final class SemanticDiffView extends JPanel implements Themed {
                 for (SemanticChange c : e.getValue()) {
                     built.add(new Item(ItemType.CHANGE, e.getKey(), 0, c));
                 }
-            }
-            if (response.resourceType() != null && !response.resourceType().isBlank()) {
-                summaryPills.add(Pill.accent(response.resourceType(), null));
             }
             addCount("ADDED", "added");
             addCount("MODIFIED", "modified");
@@ -110,7 +109,7 @@ public final class SemanticDiffView extends JPanel implements Themed {
         if (n == 0) {
             return;
         }
-        String text = n + " " + label;
+        String text = n + " " + (n == 1 && "BINDING".equals(kind) ? "binding" : label);
         summaryPills.add(switch (kind) {
             case "ADDED" -> Pill.success(text, null);
             case "MODIFIED" -> Pill.warning(text, null);
@@ -313,7 +312,7 @@ public final class SemanticDiffView extends JPanel implements Themed {
             g2.setColor(tone);
             g2.fillRect(0, y + 2, 3, ROW_H - 4);
             int x = PAD_X + 6;
-            Ui.drawPill(g2, x, y + (ROW_H - 17) / 2, 17, kind, null, kindPill(p, kind), pillFont);
+            Ui.drawPill(g2, x, y + (ROW_H - 17) / 2, 17, Fmt.sentenceCase(kind), null, kindPill(p, kind), pillFont);
             x += kindCol + 10;
 
             boolean component = "component".equals(c.property());

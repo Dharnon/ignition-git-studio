@@ -22,6 +22,15 @@ tool('claim_worktree', 'Create an isolated branch and worktree on the Gateway ho
   { ...repo, agentName: string, task: string, name: string, branch: string, baseRef: string }, ['agentName', 'task']);
 tool('list_worktrees', 'Inspect linked worktrees, ownership, changed resources and live conflicts.',
   'GET', 'agent/worktrees', repo);
+tool('list_worktree_files', 'List safe files in a linked worktree, optionally filtering by relative prefix.',
+  'GET', 'agent/worktree/files', { ...worktree, prefix: string }, ['worktreePath']);
+tool('read_worktree_file', 'Read a linked worktree file up to 512 KiB. Check exists and binary before editing.',
+  'GET', 'agent/worktree/file', { ...worktree, path: string }, ['worktreePath', 'path']);
+tool('write_worktree_file', 'Atomically replace a linked worktree file with UTF-8 text up to 512 KiB. JSON validation is on by default.',
+  'POST', 'agent/worktree/file', { ...worktree, path: string, content: { type: 'string' }, allowInvalidJson: flag },
+  ['worktreePath', 'path', 'content']);
+tool('delete_worktree_file', 'Delete one relative file from a linked worktree if it exists.',
+  'POST', 'agent/worktree/delete-file', { ...worktree, path: string }, ['worktreePath', 'path']);
 tool('commit_worktree', 'Stage and commit all changes in a linked worktree. Only override sensitive file warnings with approval.',
   'POST', 'agent/worktree/commit',
   { ...worktree, message: string, authorName: string, authorEmail: string, markReady: flag, forceSensitive: flag, force: flag },
@@ -41,7 +50,8 @@ tool('promote_worktree', 'Change live files and rescan. Merge by default, import
   ['worktreePath']);
 
 function result(value, isError = false) {
-  const text = JSON.stringify(value);
+  const text = JSON.stringify(value, (_, v) =>
+    token && typeof v === 'string' ? v.replaceAll(token, '[redacted]') : v);
   return { content: [{ type: 'text', text }], isError };
 }
 
@@ -54,7 +64,7 @@ async function call(entry, args) {
   for (const [key, value] of Object.entries(fields)) {
     if (!Object.hasOwn(schema.properties, key)) return result('Unknown tool argument', true);
     const spec = schema.properties[key];
-    if (typeof value !== spec.type || (spec.type === 'string' && !value.trim()) ||
+    if (typeof value !== spec.type || (spec.minLength && !value.trim()) ||
         (spec.enum && !spec.enum.includes(value))) return result('Invalid ' + key, true);
   }
   try {
@@ -101,7 +111,7 @@ async function handle(line) {
       response = {
         protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'ignition-git-studio', version: '0.3.0' },
+        serverInfo: { name: 'ignition-git-studio', version: '0.4.0' },
       };
       break;
     }

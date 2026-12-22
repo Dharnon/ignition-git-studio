@@ -1,7 +1,7 @@
 ---
 name: ignition-git-studio
 description: >-
-  Connect an AI coding agent to an Ignition 8.3 Gateway running Ignition Git Studio (v0.3.0)
+  Connect an AI coding agent to an Ignition 8.3 Gateway running Ignition Git Studio (v0.4.0)
   to edit Ignition projects, Perspective views, Python scripts, Named Queries, tags/UDTs, and
   Gateway configuration safely in parallel inside isolated Git worktrees. Use whenever the user
   asks an agent to work on Ignition 8.3 resources, claim a Git Studio worktree, inspect semantic
@@ -27,7 +27,7 @@ Required environment variables (ask the user if missing — never hardcode token
 
 ## Choose Your Connection Method
 
-1. **MCP tools (preferred when mounted):** If `ignition_git_*` tools are available, call them
+1. **MCP tools (preferred when available):** If `ignition_git_*` tools are available, call them
    directly. See [references/api-and-mcp.md](./references/api-and-mcp.md) for setup and schemas.
 2. **Bundled zero-dependency CLI (works in any shell-capable agent, Node 22+):**
    Use [scripts/git-studio-cli.mjs](./scripts/git-studio-cli.mjs) — no `npm install` or MCP config needed.
@@ -40,12 +40,11 @@ Required environment variables (ask the user if missing — never hardcode token
    worktree first and edit only inside that worktree.
 2. **Check sibling agents before editing.** Run `list` (`ignition_git_list_worktrees`) so parallel
    agents do not collide on the same Ignition resource.
-3. **Respect Docker path mapping.** When `IGNITION_WORKTREES_HOST_DIR` is set, edit local files
-   under `hostPath`, **but always pass the Gateway's canonical `worktree.path`** back to API/MCP
-   calls (`commit`, `status`, `diff`, `semantic-diff`, `promote`).
-4. **Never override safety blocks on your own.** If the Gateway returns `WARNING_SENSITIVE`,
-   `WARNING_DESIGNERS_CONNECTED`, or `PROTECTED_MODE`, stop and ask the user before passing
-   `--force-sensitive` or `--force`.
+3. **Use the canonical Gateway path** from `worktree.worktree.path` for every remote operation.
+   The file API works without Docker bind-mounts. Use `hostPath` only for optional local file access.
+4. **Respect safety blocks.** Remote editing excludes sensitive and reserved paths even with
+   `force`. Stop on `RBAC_DENIED` or `PROTECTED_MODE`. Obtain explicit approval before overriding
+   commit warnings or connected Designer checks. Fix `INVALID_JSON` before retrying.
 5. **Do not promote to live unasked.** Leave your worktree committed with `markReady: true`
    (`READY`) so the engineer reviews the Semantic Diff in Ignition Designer and chooses
    **Apply & Merge to Live**, **Import Resources**, or **Push & PR**.
@@ -74,14 +73,28 @@ Use a distinct `--agent` name (`claude`, `codex`, `gemini`, etc.) and a short de
 CLI claim --repo project:PlantSCADA --agent claude --task "Alarm Banner KPI redesign"
 ```
 
-Save both:
+Save the following fields:
 - `worktree.worktree.path` (canonical Gateway path for API/MCP calls)
 - `worktree.hostPath` (local path to edit on the host when `IGNITION_WORKTREES_HOST_DIR` is set)
 - `worktree.worktree.branch` (your isolated branch, e.g. `agent/claude/alarm-banner-kpi-redesign`)
 
 ### 3. Edit Ignition Resources Inside the Worktree Only
 
-Edit only files inside your claimed worktree (`hostPath` if present, otherwise `worktree.path`):
+For a remote Gateway or Docker container, set `WT` to the canonical path from the claim and
+`IGNITION_DEFAULT_REPO` to the claimed repository. No host filesystem access is required.
+
+```bash
+CLI files --worktree "$WT" --prefix ignition/script-python/
+CLI read-file --worktree "$WT" --path ignition/script-python/demo/code.py
+CLI write-file --worktree "$WT" --path ignition/script-python/demo/code.py --file ./code.py
+CLI write-file --worktree "$WT" --path notes.txt --content 'Review pending'
+printf 'Review complete\n' | CLI write-file --worktree "$WT" --path notes.txt --file -
+CLI delete-file --worktree "$WT" --path notes.txt
+```
+
+Check `exists` and `binary` before replacing a file. Remote reads and writes are limited to
+512 KiB per file. Supply the entire UTF-8 replacement, preserving whitespace. Use relative
+paths inside the claimed worktree. Common project paths include
 
 - Perspective Views: `com.inductiveautomation.perspective/views/<Path>/view.json` (+ `resource.json`)
 - Script Libraries: `ignition/script-python/<pkg>/code.py` (+ `resource.json`)

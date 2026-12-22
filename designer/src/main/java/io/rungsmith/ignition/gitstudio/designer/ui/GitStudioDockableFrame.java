@@ -20,11 +20,11 @@ public final class GitStudioDockableFrame extends DockableFrame {
     private final GitStudioWorkspacePanel workspace;
 
     public GitStudioDockableFrame(GitStudioWorkspacePanel workspace) {
-        super(FRAME_KEY, GitIcons.gitLogo(16));
+        super(FRAME_KEY, GitIcons.sidebar(16));
         this.workspace = workspace;
         setKey(FRAME_KEY);
         setTitle(FRAME_TITLE);
-        setFrameIcon(GitIcons.gitLogo(16));
+        setFrameIcon(GitIcons.sidebar(16));
         setInitMode(DockContext.STATE_FRAMEDOCKED);
         setInitSide(DockContext.DOCK_SIDE_WEST);
         setInitIndex(1);

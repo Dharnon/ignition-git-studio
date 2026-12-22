@@ -106,15 +106,15 @@ export const SshKeysCard: React.FC<SshKeysCardProps> = ({ refreshToken, busy, on
 
   const doDelete = (k: SshKeyInfo) =>
     onConfirm({
-      title: "Delete SSH Key",
+      title: "Delete SSH key",
       message: (
         <>
-          Delete <strong>{k.label}</strong> (<span className="igs-mono">{k.fingerprint}</span>) from the Gateway? Remotes using
+          Delete <strong>{k.label}</strong> (<span>{k.fingerprint}</span>) from the Gateway? Remotes using
           it will fail to authenticate until another key is assigned. Remember to remove the public key from GitHub / GitLab
           as well.
         </>
       ),
-      confirmLabel: "Delete Key",
+      confirmLabel: "Delete key",
       tone: "danger",
       onConfirm: () => {
         onAction(`Delete SSH key ${k.label}`, () => gitApi.deleteSshKey(k.id), { successTitle: `SSH key “${k.label}” deleted` });
@@ -128,7 +128,7 @@ export const SshKeysCard: React.FC<SshKeysCardProps> = ({ refreshToken, busy, on
       <div className="igs-card-header">
         <div>
           <h3 className="igs-card-title">
-            <IconKey size={16} /> SSH Keys
+            <IconKey size={16} /> SSH keys
             <span className="igs-pill" style={{ height: 19 }}>
               {list.length}
             </span>
@@ -146,16 +146,16 @@ export const SshKeysCard: React.FC<SshKeysCardProps> = ({ refreshToken, busy, on
             onClick={() => openForm("import")}
             aria-expanded={form === "import"}
           >
-            <IconImport size={12} /> Import Key
+            <IconImport size={12} /> Import key
           </button>
           <button
             type="button"
-            className="igs-btn igs-btn-primary igs-btn-sm"
+            className="igs-btn igs-btn-sm"
             disabled={busy}
             onClick={() => openForm("generate")}
             aria-expanded={form === "generate"}
           >
-            <IconPlus size={12} /> Generate Ed25519 Key
+            <IconPlus size={12} /> Generate Ed25519 key
           </button>
         </div>
       </div>
@@ -186,7 +186,7 @@ export const SshKeysCard: React.FC<SshKeysCardProps> = ({ refreshToken, busy, on
               <label htmlFor="igs-ssh-pass">Passphrase (optional)</label>
               <input
                 id="igs-ssh-pass"
-                className="igs-input igs-mono"
+                className="igs-input"
                 type="password"
                 autoComplete="new-password"
                 placeholder={form === "generate" ? "Encrypts the private key at rest" : "Only if the key is encrypted"}
@@ -270,16 +270,16 @@ export const SshKeysCard: React.FC<SshKeysCardProps> = ({ refreshToken, busy, on
                     )}
                     {freshId === k.id && <span className="igs-pill igs-pill-accent" style={{ height: 18 }}>new</span>}
                   </span>
-                  <div className="igs-mono igs-truncate igs-ssh-pub" title={k.publicKey}>
+                  <div className="igs-truncate igs-ssh-pub" title={k.publicKey}>
                     {k.publicKey}
                   </div>
                 </td>
                 <td>
-                  <span className="igs-pill igs-mono" style={{ height: 20 }}>
+                  <span className="igs-pill" style={{ height: 20 }}>
                     {k.algorithm}
                   </span>
                 </td>
-                <td className="igs-mono" style={{ fontSize: 11.5, color: "var(--igs-text-muted)", wordBreak: "break-all" }}>
+                <td style={{ fontSize: 11.5, color: "var(--igs-text-muted)", wordBreak: "break-all" }}>
                   {k.fingerprint}
                 </td>
                 <td style={{ color: "var(--igs-text-dim)", fontSize: 11.5, whiteSpace: "nowrap" }} title={formatAbsoluteTime(k.createdEpochSeconds)}>
@@ -294,7 +294,7 @@ export const SshKeysCard: React.FC<SshKeysCardProps> = ({ refreshToken, busy, on
                         </>
                       ) : (
                         <>
-                          <IconCopy size={12} /> Copy Public Key
+                          <IconCopy size={12} /> Copy public key
                         </>
                       )}
                     </button>

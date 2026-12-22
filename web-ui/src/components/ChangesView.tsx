@@ -169,7 +169,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
     if (list.length === 0) return;
     const untracked = list.filter((f) => f.status === "UNTRACKED").length;
     onConfirm({
-      title: "Discard Changes",
+      title: "Discard changes",
       message: (
         <>
           Permanently discard working-tree changes to{" "}
@@ -286,9 +286,9 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
         className={`igs-file-row ${selected ? "is-selected" : ""}`}
         style={indent ? undefined : { paddingLeft: 12 }}
         onClick={() => setSelection({ path: f.path, staged: f.staged })}
-        title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}
+        title={f.oldPath ? `${f.oldPath} to ${f.path}` : f.path}
       >
-        <span className="igs-file-path igs-mono">
+        <span className="igs-file-path">
           {f.sensitive && (
             <span style={{ color: "var(--igs-danger)", marginRight: 4 }} title={f.sensitiveReason || "Sensitive file"}>
               <IconShield size={11} />
@@ -373,7 +373,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
 
   const renderSection = (kind: SectionKind, list: FileChange[]) => {
     const collapsed = !!collapsedSections[kind];
-    const title = kind === "staged" ? "Staged Changes" : "Changes";
+    const title = kind === "staged" ? "Staged changes" : "Changes";
     return (
       <div>
         <div className="igs-section-header">
@@ -396,7 +396,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                   onClick={() => discardPaths(list)}
                   title="Discard all unstaged changes"
                 >
-                  <IconUndo size={11} /> Discard All
+                  <IconUndo size={11} /> Discard all
                 </button>
                 <button
                   type="button"
@@ -404,7 +404,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                   disabled={busy || list.length === 0}
                   onClick={() => stagePaths(list.map((f) => f.path))}
                 >
-                  <IconPlus size={11} /> Stage All
+                  <IconPlus size={11} /> Stage all
                 </button>
               </>
             ) : (
@@ -414,7 +414,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 disabled={busy || list.length === 0}
                 onClick={() => unstagePaths(list.map((f) => f.path))}
               >
-                <IconMinus size={11} /> Unstage All
+                <IconMinus size={11} /> Unstage all
               </button>
             )}
           </span>
@@ -439,12 +439,12 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
       <div className="igs-toolbar igs-view-toolbar">
         <div className="igs-toolbar-group">
           <button type="button" className="igs-btn igs-btn-ghost igs-btn-sm" onClick={onBack} title="Back to commit tree (Alt+1)">
-            <IconArrowLeft size={13} /> Commit Tree
+            <IconArrowLeft size={13} /> Commit tree
           </button>
           <span className="igs-view-toolbar-title">
             Changes
             <span className="igs-toolbar-count">
-              {files.length} file{files.length === 1 ? "" : "s"} on <span className="igs-mono">{status?.branch || "HEAD"}</span>
+              {files.length} file{files.length === 1 ? "" : "s"} on <span>{status?.branch || "HEAD"}</span>
             </span>
           </span>
           {statusLoading && <IconRefresh size={12} className="igs-spin" />}
@@ -559,7 +559,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
               <span style={{ display: "flex", gap: 8 }}>
                 <IconAlert size={14} />
                 <span>
-                  No <span className="igs-mono">.gitignore</span> found — secrets, <span className="igs-mono">db/</span> and logs
+                  No <span>.gitignore</span> found — secrets, <span>db/</span> and logs
                   may be picked up.
                 </span>
               </span>
@@ -607,7 +607,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
             loading={diffLoading}
             error={diffError}
             emptyMessage={files.length === 0 ? "No changes to show." : "Select a changed file to view its diff."}
-            contextLabel={selection ? (selection.staged ? "Staged (Index vs HEAD)" : "Working Tree vs Index") : undefined}
+            contextLabel={selection ? (selection.staged ? "Staged (Index vs HEAD)" : "Working tree vs Index") : undefined}
             onRetry={() => loadDiff()}
             onLoadSemanticDiff={
               selection ? () => gitApi.getSemanticDiff({ repoId, path: selection.path, staged: selection.staged }) : undefined

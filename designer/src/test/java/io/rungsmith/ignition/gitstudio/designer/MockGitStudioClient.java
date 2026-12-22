@@ -684,10 +684,15 @@ final class MockGitStudioClient implements GitStudioClient {
             "1. claim a worktree  2. edit resources inside it  3. commit  4. mark READY for human review");
     }
 
+    boolean agentLookupFails;
+    List<AgentWorktreeInfo> agentSnapshot;
+    ActionResponse resolutionFailure;
+
     @Override
     public List<AgentWorktreeInfo> agentWorktrees(String repoId) {
         calls.add("agent.worktrees:" + repoId);
-        return List.of(claudeWorktree(), codexWorktree());
+        if (agentLookupFails) throw new IllegalStateException("Worktree list unavailable");
+        return agentSnapshot == null ? List.of(claudeWorktree(), codexWorktree()) : agentSnapshot;
     }
 
     @Override
@@ -752,6 +757,7 @@ final class MockGitStudioClient implements GitStudioClient {
     @Override
     public ActionResponse resolveConflict(String repoId, String path, String strategy, String content) {
         calls.add("conflicts.resolve:" + path + ":" + strategy + (content == null ? "" : ":content"));
+        if (resolutionFailure != null) return resolutionFailure;
         openConflicts.removeIf(c -> c.path().equals(path));
         return ok(null, false);
     }

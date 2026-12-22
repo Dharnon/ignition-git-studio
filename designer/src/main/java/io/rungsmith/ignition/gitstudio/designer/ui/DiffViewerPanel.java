@@ -127,12 +127,11 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         left.add(pathLabel, BorderLayout.CENTER);
         JPanel leftTail = Ui.panel(new FlowLayout(FlowLayout.LEFT, 6, 0), Ui.Surface.NONE);
         leftTail.add(langPill);
+        leftTail.add(addPill);
+        leftTail.add(delPill);
         left.add(leftTail, BorderLayout.EAST);
 
         JPanel right = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 6, 0), Ui.Surface.NONE);
-        right.add(addPill);
-        right.add(delPill);
-        right.add(javax.swing.Box.createHorizontalStrut(6));
         right.add(semanticButton);
         right.add(splitButton);
         right.add(unifiedButton);
@@ -297,6 +296,9 @@ public final class DiffViewerPanel extends JPanel implements Themed {
 
     private void updateModeButtons() {
         Mode eff = effectiveMode();
+        boolean showLineCounts = eff != Mode.SEMANTIC && current != null && !messageActive && !current.binary();
+        addPill.setVisible(showLineCounts);
+        delPill.setVisible(showLineCounts);
         semanticButton.setActive(eff == Mode.SEMANTIC);
         splitButton.setActive(eff == Mode.SPLIT);
         unifiedButton.setActive(eff == Mode.UNIFIED);
@@ -369,6 +371,7 @@ public final class DiffViewerPanel extends JPanel implements Themed {
 
     public void showMessage(String kind, String title, String detail, Ui.Tone tone) {
         current = null;
+        pathLabel.setToolTipText(null);
         model = null;
         semantic = null;
         messageActive = true;
@@ -413,14 +416,17 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         current = r;
         messageActive = false;
         messageKind = "diff";
-        pathLabel.setText(r.path() == null ? "" : r.path());
+        String path = r.path() == null ? "" : r.path();
+        pathLabel.setToolTipText(path);
+        int views = path.indexOf("/views/");
+        pathLabel.setText(views < 0 ? path : path.substring(views + 1));
         pathIcon.setIcon(GitIcons.diff(15, GitThemePalette.current().accent()));
         splitButton.setEnabled(true);
         unifiedButton.setEnabled(true);
         addPill.setText("+" + r.additions());
         delPill.setText("\u2212" + r.deletions());
-        addPill.setVisible(!r.binary());
-        delPill.setVisible(!r.binary());
+        addPill.setVisible(false);
+        delPill.setVisible(false);
         String lang = r.language() == null || r.language().isBlank() ? "text" : r.language().toLowerCase();
         langPill.setText(lang);
         langPill.setVisible(true);

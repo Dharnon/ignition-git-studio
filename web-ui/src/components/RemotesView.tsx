@@ -12,12 +12,13 @@ import {
   IconPlus,
   IconRefresh,
   IconShield,
-  IconSpark,
+  IconSync,
   IconTerminal,
   IconTrash,
   IconUsers,
 } from "./Icons";
 import { ActionRunner, ConfirmRequest, ModalRequest, errMsg } from "./shared";
+import { Select } from "./Select";
 import { SshKeysCard } from "./SshKeysCard";
 
 interface RemotesViewProps {
@@ -117,23 +118,23 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
 
   const runPush = () =>
     onAction(
-      `Push ${syncBranch} → ${syncRemote}`,
-      (force) => gitApi.pushRemote(repoId, syncRemote, syncBranch, forceLease || force, setUpstream),
+      `Push ${syncBranch} to ${syncRemote}`,
+      (force) => gitApi.pushRemote(repoId, syncRemote, syncBranch, { force, forceWithLease: forceLease, setUpstream }),
       { successTitle: `Pushed ${syncBranch} to ${syncRemote}` }
     );
 
   const doPush = () => {
     if (forceLease) {
       onConfirm({
-        title: "Force Push (with lease)",
+        title: "Force push (with lease)",
         message: (
           <>
-            Force-push <span className="igs-mono">{syncBranch}</span> to{" "}
-            <span className="igs-mono">{syncRemote}</span> using <span className="igs-mono">--force-with-lease</span>?
+            Force-push <span>{syncBranch}</span> to{" "}
+            <span>{syncRemote}</span> using <span className="igs-mono">--force-with-lease</span>?
             Remote commits not present locally will be overwritten if nobody else pushed since your last fetch.
           </>
         ),
-        confirmLabel: "Force Push",
+        confirmLabel: "Force push",
         tone: "danger",
         onConfirm: () => {
           runPush();
@@ -146,14 +147,14 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
 
   const doRemove = (r: RemoteInfo) =>
     onConfirm({
-      title: "Remove Remote",
+      title: "Remove remote",
       message: (
         <>
-          Remove remote <strong>{r.name}</strong> (<span className="igs-mono">{r.fetchUrl}</span>)?
+          Remove remote <strong>{r.name}</strong> (<span>{r.fetchUrl}</span>)?
           {r.hasStoredCredential && " Its stored credential will also be deleted from the Gateway."}
         </>
       ),
-      confirmLabel: "Remove Remote",
+      confirmLabel: "Remove remote",
       tone: "danger",
       onConfirm: () => {
         onAction(`Remove remote ${r.name}`, () => gitApi.removeRemote(repoId, r.name));
@@ -186,15 +187,15 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                 disabled={busy || remotes.length === 0}
                 onClick={() => doFetch()}
               >
-                <IconCloudSync size={12} /> Fetch All
+                <IconCloudSync size={12} /> Fetch all
               </button>
               <button
                 type="button"
-                className="igs-btn igs-btn-primary igs-btn-sm"
+                className="igs-btn igs-btn-sm"
                 disabled={busy}
                 onClick={() => onOpenModal({ kind: "addRemote", existingNames: remotes.map((r) => r.name) })}
               >
-                <IconPlus size={12} /> Add Remote
+                <IconPlus size={12} /> Add remote
               </button>
             </div>
           </div>
@@ -221,12 +222,12 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                 {remotes.map((r) => (
                   <tr key={r.name}>
                     <td>
-                      <strong className="igs-mono">{r.name}</strong>
+                      <strong>{r.name}</strong>
                     </td>
-                    <td className="igs-mono" style={{ fontSize: 11.5, color: "var(--igs-text-muted)", wordBreak: "break-all" }}>
+                    <td style={{ fontSize: 11.5, color: "var(--igs-text-muted)", wordBreak: "break-all" }}>
                       {r.fetchUrl}
                     </td>
-                    <td className="igs-mono" style={{ fontSize: 11.5, color: "var(--igs-text-muted)", wordBreak: "break-all" }}>
+                    <td style={{ fontSize: 11.5, color: "var(--igs-text-muted)", wordBreak: "break-all" }}>
                       {r.pushUrl === r.fetchUrl ? <span style={{ color: "var(--igs-text-dim)" }}>same</span> : r.pushUrl}
                     </td>
                     <td>
@@ -271,13 +272,13 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
         <div className="igs-card">
           <div className="igs-card-header">
             <h3 className="igs-card-title">
-              <IconGitBranch size={16} /> Sync Branch
+              <IconGitBranch size={16} /> Sync branch
             </h3>
             <span style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12 }}>
               <span style={{ color: "var(--igs-text-muted)" }}>Upstream</span>
-              <span className="igs-mono">{upstream || "— none —"}</span>
-              {ahead > 0 && <span className="igs-pill igs-pill-accent" style={{ height: 19 }}>↑{ahead} to push</span>}
-              {behind > 0 && <span className="igs-pill igs-pill-warning" style={{ height: 19 }}>↓{behind} to pull</span>}
+              <span>{upstream || "— none —"}</span>
+              {ahead > 0 && <span className="igs-pill igs-pill-accent" style={{ height: 19 }}><IconArrowUp size={12} />{ahead} to push</span>}
+              {behind > 0 && <span className="igs-pill igs-pill-warning" style={{ height: 19 }}><IconArrowDown size={12} />{behind} to pull</span>}
               {ahead === 0 && behind === 0 && upstream && (
                 <span className="igs-pill igs-pill-success" style={{ height: 19 }}>
                   <IconCheck size={11} /> in sync
@@ -288,41 +289,33 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
           <div className="igs-card-body" style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-end", gap: 12 }}>
             <div className="igs-field">
               <label htmlFor="igs-sync-remote">Remote</label>
-              <select
+              <Select
                 id="igs-sync-remote"
-                className="igs-select"
                 style={{ minWidth: 140 }}
                 value={syncRemote}
-                onChange={(e) => setSyncRemote(e.target.value)}
+                onChange={setSyncRemote}
                 disabled={remotes.length === 0}
-              >
-                {remotes.length === 0 && <option value="">(no remotes)</option>}
-                {remotes.map((r) => (
-                  <option key={r.name} value={r.name}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="(no remotes)"
+                options={remotes.map((r) => ({ value: r.name, label: r.name, title: r.fetchUrl }))}
+              />
             </div>
             <div className="igs-field">
               <label htmlFor="igs-sync-branch">Branch</label>
-              <select
+              <Select
                 id="igs-sync-branch"
-                className="igs-select igs-mono"
                 style={{ minWidth: 190 }}
                 value={syncBranch}
-                onChange={(e) => setSyncBranch(e.target.value)}
-              >
-                {!localBranches.some((b) => b.name === syncBranch) && syncBranch && (
-                  <option value={syncBranch}>{syncBranch}</option>
-                )}
-                {localBranches.map((b) => (
-                  <option key={b.fullName} value={b.name}>
-                    {b.name}
-                    {b.current ? " (current)" : ""}
-                  </option>
-                ))}
-              </select>
+                onChange={setSyncBranch}
+                options={[
+                  ...(!localBranches.some((b) => b.name === syncBranch) && syncBranch
+                    ? [{ value: syncBranch, label: syncBranch }]
+                    : []),
+                  ...localBranches.map((b) => ({
+                    value: b.name,
+                    label: `${b.name}${b.current ? " (current)" : ""}`,
+                  })),
+                ]}
+              />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, paddingBottom: 2 }}>
               <label className="igs-checkbox-label">
@@ -349,7 +342,7 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                 disabled={busy || !syncRemote || !syncBranch}
                 onClick={doPush}
               >
-                <IconArrowUp size={13} /> {forceLease ? "Force Push" : "Push"}
+                <IconArrowUp size={13} /> {forceLease ? "Force push" : "Push"}
               </button>
             </div>
           </div>
@@ -362,11 +355,11 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
           <div className="igs-card" id="igs-designers-card">
             <div className="igs-card-header">
               <h3 className="igs-card-title">
-                <span style={{ color: "var(--igs-violet)" }}>
+                <span style={{ color: "var(--igs-text-muted)" }}>
                   <IconUsers size={16} />
                 </span>
-                Connected Designer Sessions
-                <span className={`igs-pill ${designers.length > 0 ? "igs-pill-violet" : ""}`} style={{ height: 19 }}>
+                Connected Designer sessions
+                <span className="igs-pill" style={{ height: 19 }}>
                   {designers.length}
                 </span>
               </h3>
@@ -391,10 +384,10 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                         <td>
                           <strong>{d.username}</strong>
                         </td>
-                        <td className="igs-mono" style={{ fontSize: 12 }}>
+                        <td style={{ fontSize: 12 }}>
                           {d.projectName || "—"}
                         </td>
-                        <td className="igs-mono" style={{ fontSize: 11.5, color: "var(--igs-text-dim)" }}>
+                        <td style={{ fontSize: 11.5, color: "var(--igs-text-dim)" }}>
                           {d.remoteAddress}
                         </td>
                       </tr>
@@ -428,10 +421,10 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                     onAction("Prune worktrees", () => gitApi.pruneWorktrees(repoId), { successTitle: "Stale worktrees pruned" })
                   }
                 >
-                  <IconTrash size={12} /> Prune Worktrees
+                  <IconTrash size={12} /> Prune worktrees
                 </button>
-                <button type="button" className="igs-btn igs-btn-teal igs-btn-sm" disabled={busy} onClick={onRescan}>
-                  <IconSpark size={12} /> Rescan
+                <button type="button" className="igs-btn igs-btn-sm" disabled={busy} onClick={onRescan}>
+                  <IconSync size={12} /> Rescan
                 </button>
               </span>
             </div>
@@ -460,7 +453,7 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                 </span>
 
                 <span className="igs-kv-label">Deployment mode</span>
-                <span className="igs-kv-val igs-mono">{overview?.activeDeploymentMode || "—"}</span>
+                <span className="igs-kv-val">{overview?.activeDeploymentMode || "—"}</span>
 
                 <span className="igs-kv-label">Protected mode</span>
                 <span className="igs-kv-val">
@@ -502,12 +495,12 @@ export const RemotesView: React.FC<RemotesViewProps> = ({
                 </span>
 
                 <span className="igs-kv-label">Repository path</span>
-                <span className="igs-kv-val igs-mono" style={{ fontSize: 11.5 }}>
+                <span className="igs-kv-val" style={{ fontSize: 11.5 }}>
                   {activeRepo?.path || "—"}
                 </span>
 
                 <span className="igs-kv-label">Worktrees base</span>
-                <span className="igs-kv-val igs-mono" style={{ fontSize: 11.5 }}>
+                <span className="igs-kv-val" style={{ fontSize: 11.5 }}>
                   {overview?.worktreesBaseDir || "—"}
                 </span>
               </div>

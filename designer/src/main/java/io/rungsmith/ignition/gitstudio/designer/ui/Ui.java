@@ -91,7 +91,7 @@ public final class Ui {
     }
 
     public static int pillWidth(FontMetrics fm, String text, Icon icon) {
-        int w = 10 + fm.stringWidth(text == null ? "" : text) + 10;
+        int w = 8 + fm.stringWidth(text == null ? "" : text) + 8;
         if (icon != null) {
             w += icon.getIconWidth() + 4 - 2;
         }
@@ -107,10 +107,7 @@ public final class Ui {
         RoundRectangle2D shape = new RoundRectangle2D.Float(x + 0.5f, y + 0.5f, w - 1f, height - 1f, height, height);
         g2.setColor(colors.background());
         g2.fill(shape);
-        g2.setColor(colors.border());
-        g2.setStroke(new BasicStroke(1f));
-        g2.draw(shape);
-        int cx = x + 10;
+        int cx = x + 8;
         if (icon != null) {
             cx -= 2;
             icon.paintIcon(null, g2, cx, y + (height - icon.getIconHeight()) / 2);

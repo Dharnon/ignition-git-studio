@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CLI helper for Ignition Git Studio (v0.3.0).
+ * Zero-dependency CLI helper for Ignition Git Studio (v0.4.0).
  * Requires Node.js 22+. Works with any shell-capable AI agent without MCP setup.
  */
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 const rawBase = (process.env.IGNITION_URL || 'http://127.0.0.1:8088').replace(/\/+$/, '');
@@ -33,6 +34,15 @@ Commands:
       List linked worktrees, agent metadata, changed resources, and conflicts.
   claim --agent <name> --task <task> [--repo <id>] [--branch <b>] [--name <n>] [--base <ref>]
       Claim an isolated branch and linked worktree.
+  files --worktree <path> [--prefix <rel>] [--repo <id>]
+      List files remotely without mounting the Gateway filesystem.
+  read-file --worktree <path> --path <rel> [--repo <id>]
+      Return UTF-8 content and metadata (512 KiB maximum).
+  write-file --worktree <path> --path <rel> (--content <text> | --file <localPath|->)
+             [--allow-invalid-json] [--repo <id>]
+      Write UTF-8 text atomically. Use --file - to read stdin.
+  delete-file --worktree <path> --path <rel> [--repo <id>]
+      Delete one file in the linked worktree.
   status --worktree <path> --state <WORKING|READY|MERGED|ABANDONED> [--note <text>] [--repo <id>]
       Update worktree status and optional review note.
   commit --worktree <path> --message <msg> [--ready] [--author-name <n>] [--author-email <e>]
@@ -71,7 +81,7 @@ function fail(message, code = 1) {
 function cleanParams(obj) {
   const out = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined && v !== null && v !== '') out[k] = v;
+    if (v !== undefined && v !== null && (v !== '' || k === 'content')) out[k] = v;
   }
   return out;
 }
@@ -198,6 +208,10 @@ async function main() {
         ready: { type: 'boolean' },
         'force-sensitive': { type: 'boolean' },
         path: { type: 'string' },
+        prefix: { type: 'string' },
+        content: { type: 'string' },
+        file: { type: 'string' },
+        'allow-invalid-json': { type: 'boolean' },
         staged: { type: 'boolean' },
         sha: { type: 'string' },
         mode: { type: 'string' },
@@ -247,6 +261,31 @@ async function main() {
         const enriched = enrichWorktreeEntry(res.data.worktree, baseDir);
         res.data = { ...res.data, worktree: enriched };
       }
+      break;
+    }
+    case 'files':
+    case 'read-file':
+    case 'write-file':
+    case 'delete-file': {
+      const fields = { repoId: repoOpt(v), worktreePath: requireOpt(v, 'worktree', '--worktree') };
+      if (command === 'files') {
+        res = await apiRequest('GET', 'agent/worktree/files', { ...fields, prefix: v.prefix });
+        break;
+      }
+      fields.path = requireOpt(v, 'path', '--path');
+      if (command === 'write-file') {
+        if ((v.content === undefined) === (v.file === undefined)) {
+          fail('Provide exactly one of --content or --file (use --file - for stdin).');
+        }
+        try {
+          fields.content = v.content ?? readFileSync(v.file === '-' ? 0 : v.file, 'utf8');
+        } catch (err) {
+          fail('Cannot read input file: ' + err.message);
+        }
+        if (v['allow-invalid-json']) fields.allowInvalidJson = true;
+      }
+      res = await apiRequest(command === 'read-file' ? 'GET' : 'POST',
+        command === 'delete-file' ? 'agent/worktree/delete-file' : 'agent/worktree/file', fields);
       break;
     }
     case 'status': {
@@ -329,4 +368,4 @@ async function main() {
   }
 }
 
-main();
+main().catch((err) => fail(err.message));

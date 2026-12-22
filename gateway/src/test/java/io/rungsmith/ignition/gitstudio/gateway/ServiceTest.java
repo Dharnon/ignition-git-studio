@@ -117,7 +117,9 @@ class ServiceTest {
         String first = call("repo.init", Map.of("initialCommit", true)).detail();
         var manifest = GitJson.fromJson(rpc.dispatch("agent.manifest", "{}"), AgentManifestResponse.class);
         assertEquals(List.of("project:demo"), manifest.repoIds());
-        assertEquals(6, manifest.endpoints().size());
+        assertEquals("0.4.0", manifest.moduleVersion());
+        assertEquals(10, manifest.endpoints().size());
+        assertTrue(manifest.endpoints().containsAll(GitStudioService.AGENT_ROUTES.values()));
         var claude = CompletableFuture.supplyAsync(() -> claim("Claude"));
         var codex = CompletableFuture.supplyAsync(() -> claim("codex"));
         String a = claude.get().worktree().path(), b = codex.get().worktree().path();

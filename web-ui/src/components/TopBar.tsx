@@ -1,6 +1,7 @@
 import React from "react";
 import { OverviewResponse, RepoSummary, StatusResponse, ThemeMode } from "../types/git";
-import { IconCloudSync, IconGitBranch, IconMoon, IconRefresh, IconSidebar, IconSpark, IconSun } from "./Icons";
+import { IconArrowDown, IconArrowUp, IconCloudSync, IconGitBranch, IconMoon, IconRefresh, IconSidebar, IconSync, IconSun } from "./Icons";
+import { Select } from "./Select";
 
 interface TopBarProps {
   overview: OverviewResponse | null;
@@ -57,47 +58,43 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label="Toggle sidebar"
             aria-pressed={!sidebarCollapsed}
           >
-            <IconSidebar size={14} />
+            <IconSidebar collapsed={sidebarCollapsed} />
           </button>
         )}
         <div className="igs-brand" title={`Ignition Git Studio — ${subtitle}`}>
           <div className="igs-brand-mark">
-            <IconGitBranch size={13} />
+            <IconGitBranch size={16} />
           </div>
           <span className="igs-brand-title">Git Studio</span>
         </div>
 
-        <select
-          className="igs-select igs-repo-select"
+        <Select
+          size="sm"
+          className="igs-repo-select"
           aria-label="Select repository"
           value={activeRepo?.id || ""}
-          onChange={(e) => onSelectRepo(e.target.value)}
+          onChange={onSelectRepo}
           disabled={repos.length === 0}
+          placeholder="Loading repositories…"
           title={activeRepo?.path}
-        >
-          {repos.length === 0 ? (
-            <option value="">Loading repositories…</option>
-          ) : (
-            repos.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label}
-                {!r.initialized ? " (uninitialized)" : ""}
-              </option>
-            ))
-          )}
-        </select>
+          options={repos.map((r) => ({
+            value: r.id,
+            label: `${r.label}${!r.initialized ? " (uninitialized)" : ""}`,
+            title: r.path,
+          }))}
+        />
 
         {initialized && (
           <span
-            className={`igs-branch-pill igs-mono ${detached ? "is-detached" : ""}`}
+            className={`igs-branch-pill ${detached ? "is-detached" : ""}`}
             title={`${detached ? "Detached HEAD" : `On branch ${branchName}`}${
               dirtyCount > 0 ? ` · ${dirtyCount} uncommitted change${dirtyCount === 1 ? "" : "s"}` : " · clean"
             }`}
           >
-            <span aria-hidden="true">⎇</span>
+            <IconGitBranch size={16} />
             <span className="igs-truncate">{detached ? `detached ${branchName}` : branchName}</span>
-            {ahead > 0 && <span className="igs-branch-sync">↑{ahead}</span>}
-            {behind > 0 && <span className="igs-branch-sync">↓{behind}</span>}
+            {ahead > 0 && <span className="igs-branch-sync"><IconArrowUp size={12} />{ahead}</span>}
+            {behind > 0 && <span className="igs-branch-sync"><IconArrowDown size={12} />{behind}</span>}
             {dirtyCount > 0 && <span className="igs-dirty-dot" aria-label="Uncommitted changes" />}
           </span>
         )}
@@ -111,14 +108,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onOpenSync}
           title="Remotes, fetch / pull / push, stashes, Designers & safety (Alt+S)"
         >
-          <IconCloudSync size={13} />
+          <IconCloudSync size={16} />
           <span>Sync</span>
-          {(ahead > 0 || behind > 0) && (
-            <span className="igs-count-badge">
-              {ahead > 0 ? `↑${ahead}` : ""}
-              {behind > 0 ? `↓${behind}` : ""}
-            </span>
-          )}
         </button>
         <button
           type="button"
@@ -127,7 +118,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onRescan}
           title="Trigger an Ignition 8.3 live filesystem rescan"
         >
-          <IconSpark size={13} />
+          <IconSync size={16} />
           <span>Rescan</span>
         </button>
         <button
@@ -138,7 +129,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           title="Refresh (Alt+R)"
           aria-label="Refresh repository state"
         >
-          <IconRefresh size={14} className={busyAction === "refresh" ? "igs-spin" : undefined} />
+          <IconRefresh size={16} className={busyAction === "refresh" ? "igs-spin" : undefined} />
         </button>
         <button
           type="button"
@@ -147,7 +138,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           title={theme === "dark" ? "Light theme (Alt+T)" : "Dark theme (Alt+T)"}
           aria-label="Toggle theme"
         >
-          {theme === "dark" ? <IconSun size={14} /> : <IconMoon size={14} />}
+          {theme === "dark" ? <IconSun size={16} /> : <IconMoon size={16} />}
         </button>
       </div>
     </header>

@@ -55,11 +55,88 @@ public final class SemanticIgnitionDiff {
             return diffPerspectiveView(path, oldEl, newEl);
         }
 
+        if (lower.equals("tags.json") || lower.endsWith("/tags.json")
+                || looksLikeTags(oldEl) || looksLikeTags(newEl)) {
+            List<SemanticChange> changes = new ArrayList<>();
+            diffTags("", tagRoot(oldEl), tagRoot(newEl), changes);
+            return new SemanticDiffResponse(path, "Tags / UDTs", true,
+                    buildHeadline("Tags / UDTs", changes), cap(changes));
+        }
+
         String resourceType = detectJsonResourceType(path);
         List<SemanticChange> changes = new ArrayList<>();
         diffJsonElement(resourceType, "", oldEl, newEl, changes);
         String headline = buildHeadline(resourceType, changes);
         return new SemanticDiffResponse(path, resourceType, true, headline, cap(changes));
+    }
+
+    private static boolean looksLikeTags(JsonElement el) {
+        if (!el.isJsonObject()) return false;
+        JsonElement tags = el.getAsJsonObject().get("tags");
+        if (tags == null || !tags.isJsonArray() || tags.getAsJsonArray().size() == 0) return false;
+        for (JsonElement item : tags.getAsJsonArray()) {
+            if (!item.isJsonObject()) return false;
+            JsonObject tag = item.getAsJsonObject();
+            if (stringProp(tag, "name", "").isBlank()
+                    || !(tag.has("tagType") || tag.has("valueSource") || tag.has("dataType")
+                        || tag.has("tags") && tag.get("tags").isJsonArray())) return false;
+        }
+        return true;
+    }
+
+    private static JsonObject tagRoot(JsonElement el) {
+        if (el.isJsonObject()) return el.getAsJsonObject();
+        JsonObject root = new JsonObject();
+        root.add(el.isJsonArray() ? "tags" : "value", el);
+        return root;
+    }
+
+    private static Map<String, JsonObject> indexTags(JsonObject parent) {
+        Map<String, JsonObject> result = new LinkedHashMap<>();
+        if (parent == null || !parent.has("tags")) return result;
+        if (!parent.get("tags").isJsonArray()) return null;
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (JsonElement item : parent.getAsJsonArray("tags")) {
+            if (!item.isJsonObject()) return null;
+            JsonObject tag = item.getAsJsonObject();
+            String name = stringProp(tag, "name", "");
+            if (name.isBlank()) return null;
+            int count = counts.merge(name, 1, Integer::sum);
+            String key = count == 1 ? name : name + "#" + count;
+            while (result.containsKey(key)) key = name + "#" + counts.merge(name, 1, Integer::sum);
+            result.put(key, tag);
+        }
+        return result;
+    }
+
+    private static void diffTags(String path, JsonObject oldTag, JsonObject newTag, List<SemanticChange> out) {
+        if (out.size() >= MAX_CHANGES) return;
+        Map<String, JsonObject> before = indexTags(oldTag);
+        Map<String, JsonObject> after = indexTags(newTag);
+        if (oldTag == null || newTag == null) {
+            boolean added = oldTag == null;
+            JsonObject tag = added ? newTag : oldTag;
+            String type = stringProp(tag, "tagType", tag.has("tags") ? "Folder" : "AtomicTag");
+            out.add(new SemanticChange(added ? "ADDED" : "REMOVED", path, "tag",
+                    added ? null : type, added ? type : null, (added ? "Added " : "Removed ") + type));
+        } else {
+            Set<String> keys = new LinkedHashSet<>(oldTag.keySet());
+            keys.addAll(newTag.keySet());
+            if (before != null && after != null) keys.remove("tags");
+            for (String key : keys) {
+                diffJsonElement(path.isEmpty() ? "Tags / UDTs" : path, key,
+                        oldTag.get(key), newTag.get(key), out);
+                if (out.size() >= MAX_CHANGES) return;
+            }
+        }
+        // Unnamed or malformed children were compared as ordinary JSON above.
+        if (before == null || after == null) return;
+        Set<String> names = new LinkedHashSet<>(before.keySet());
+        names.addAll(after.keySet());
+        for (String name : names) {
+            diffTags(path.isEmpty() ? name : path + " / " + name, before.get(name), after.get(name), out);
+            if (out.size() >= MAX_CHANGES) return;
+        }
     }
 
     private static boolean isPerspectiveView(String path, JsonElement oldEl, JsonElement newEl) {

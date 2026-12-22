@@ -8,6 +8,9 @@ import {
 } from "../types/git";
 import {
   IconAlert,
+  IconUsers,
+  IconArrowUp,
+  IconArrowDown,
   IconCheck,
   IconChevronDown,
   IconChevronRight,
@@ -137,11 +140,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             {conflictCount > 0 ? (
               <>
-                <span className="igs-sb-conflict-icon">⚠</span>
+                <span className="igs-sb-conflict-icon"><IconAlert size={16} /></span>
                 <span className="igs-sb-conflict-text">
-                  {conflictCount} Merge Conflict{conflictCount === 1 ? "" : "s"}
+                  {conflictCount} merge conflict{conflictCount === 1 ? "" : "s"}
                 </span>
-                <span className="igs-sb-conflict-cta">Resolve →</span>
+                <span className="igs-sb-conflict-cta">Resolve <IconChevronRight size={12} /></span>
               </>
             ) : (
               <>
@@ -149,7 +152,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <IconCheck size={12} />
                 </span>
                 <span className="igs-sb-conflict-text">Conflicts resolved</span>
-                <span className="igs-sb-conflict-cta">Complete →</span>
+                <span className="igs-sb-conflict-cta">Complete <IconChevronRight size={12} /></span>
               </>
             )}
           </button>
@@ -159,11 +162,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className={`igs-sb-wt-card ${view === "changes" ? "is-active" : ""}`}>
           <button type="button" className="igs-sb-wt-row" onClick={onOpenChanges} title="Open Changes & Diff (Alt+2)">
             <IconGitBranch size={13} />
-            <span className="igs-sb-wt-title">Working Tree</span>
+            <span className="igs-sb-wt-title">Working tree</span>
             {!status ? (
               <IconRefresh size={11} className="igs-spin" />
             ) : dirty ? (
-              <span className="igs-sb-dirty">● {changedCount} changed</span>
+              <span className="igs-sb-dirty">{changedCount} changed</span>
             ) : (
               <span className="igs-sb-clean">
                 <IconCheck size={11} /> Clean
@@ -188,12 +191,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               />
               <div className="igs-quick-commit-foot">
                 <span className="igs-quick-commit-hint">
-                  {stagedCount > 0 ? `${stagedCount} staged` : `stages all ${changedCount}`} · Ctrl+Enter
+                  {stagedCount > 0 ? `${stagedCount} staged` : `Stage all ${changedCount}`}
                 </span>
                 <button
                   type="button"
                   className="igs-btn igs-btn-primary igs-btn-sm"
                   disabled={busy || !message.trim()}
+                  title="Commit (Ctrl+Enter)"
                   onClick={submitCommit}
                 >
                   <IconCheck size={12} /> Commit
@@ -207,7 +211,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <section className="igs-sb-section">
           {sectionHeader(
             "agents",
-            "Agent Worktrees",
+            "Agent worktrees",
             agentWorktrees.length,
             <>
               {agentLoading && <IconRefresh size={11} className="igs-spin" />}
@@ -228,7 +232,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!collapsed.agents &&
             (agentWorktrees.length === 0 ? (
               <div className="igs-sb-empty">
-                {agentLoading ? "Loading worktrees…" : "No agent worktrees yet. Claim one so Claude, Codex or Gemini can work in isolation from live."}
+                {agentLoading ? "Loading worktrees…" : "No agent worktrees yet."}
               </div>
             ) : (
               <ul className="igs-sb-list">
@@ -242,7 +246,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         type="button"
                         className={`igs-agent-item ${active ? "is-active" : ""}`}
                         onClick={() => onOpenWorktree(wt.path)}
-                        title={`${agentTaskOf(a)}\n${wt.path}`}
+                        title={`${agentTaskOf(a)}\n${wt.branch || wt.shortSha}\n${wt.path}\n${n} changed, ${a.aheadOfBase} ahead`}
                       >
                         <span className="igs-agent-item-top">
                           <AgentBadge name={agentNameOf(a)} />
@@ -258,12 +262,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             </span>
                           )}
                         </span>
-                        <span className="igs-agent-item-task">{agentTaskOf(a)}</span>
-                        <span className="igs-agent-item-meta igs-mono">
-                          <span className="igs-truncate">{wt.detached ? `@${wt.shortSha}` : wt.branch}</span>
-                          {n > 0 && <span className="igs-agent-chip">{n} changed</span>}
-                          {a.aheadOfBase > 0 && <span className="igs-agent-chip is-ahead">↑{a.aheadOfBase}</span>}
-                        </span>
+                        <span className="igs-agent-item-task igs-truncate">{agentTaskOf(a)}</span>
                       </button>
                     </li>
                   );
@@ -294,17 +293,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onClick={() => onFilterBranch(graphBranch === b.name ? "" : b.name)}
                       title={`${b.name} — ${b.lastCommitSubject}\nClick to filter the commit graph`}
                     >
-                      <span className="igs-branch-dot">{b.current ? "●" : ""}</span>
-                      <span className="igs-truncate igs-mono">{b.name}</span>
+                      <span className="igs-branch-dot" aria-hidden="true" />
+                      <span className="igs-truncate">{b.name}</span>
                       {inWorktree && (
                         <span className="igs-branch-wt" title={`Checked out in ${b.checkedOutWorktreePath}`}>
                           <IconWorktree size={11} />
                         </span>
                       )}
                     </button>
-                    <span className="igs-branch-ab igs-mono">
-                      {b.ahead > 0 && <span>↑{b.ahead}</span>}
-                      {b.behind > 0 && <span>↓{b.behind}</span>}
+                    <span className="igs-branch-ab">
+                      {b.ahead > 0 && <span><IconArrowUp size={12} />{b.ahead}</span>}
+                      {b.behind > 0 && <span><IconArrowDown size={12} />{b.behind}</span>}
                     </span>
                     {!b.current && (
                       <button
@@ -337,7 +336,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             title={`${b.name} — ${b.lastCommitSubject}`}
                           >
                             <span className="igs-branch-dot" />
-                            <span className="igs-truncate igs-mono">{b.name}</span>
+                            <span className="igs-truncate">{b.name}</span>
                           </button>
                         </li>
                       ))}
@@ -350,17 +349,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </section>
       </div>
 
-      <footer className="igs-sb-footer" title={engine?.notes || undefined}>
-        <span>{engineLabel}</span>
-        <span>·</span>
+      <footer className="igs-sb-footer" title={[engineLabel, overview?.activeDeploymentMode, engine?.notes].filter(Boolean).join("\n")}>
+        <IconUsers size={15} />
         <span className={designers > 0 ? "igs-sb-designers" : undefined}>
-          {designers} Designer{designers === 1 ? "" : "s"}
+          {designers} Designer{designers === 1 ? "" : "s"} connected
         </span>
-        <span>·</span>
-        <span className={overview?.protectedMode ? "igs-sb-protected" : undefined}>
-          {overview?.activeDeploymentMode || "core"}
-          {overview?.protectedMode ? " · protected" : ""}
-        </span>
+        {overview?.protectedMode && <span className="igs-sb-protected"><IconLock size={13} /> Protected</span>}
       </footer>
     </nav>
   );

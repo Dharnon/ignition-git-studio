@@ -1877,6 +1877,69 @@ function collectComponents(node: Json | undefined, trail: string[], out: Map<str
   if (Array.isArray(node.children)) node.children.forEach((c) => collectComponents(c, t, out));
 }
 
+function looksLikeTags(el: Json): boolean {
+  if (!isObj(el) || !Array.isArray(el.tags) || el.tags.length === 0) return false;
+  return el.tags.every(
+    (item) =>
+      isObj(item) &&
+      typeof item.name === "string" &&
+      item.name.trim().length > 0 &&
+      ("tagType" in item || "valueSource" in item || "dataType" in item || Array.isArray(item.tags))
+  );
+}
+
+function indexTags(parent: { [k: string]: Json } | undefined): Map<string, { [k: string]: Json }> | null {
+  const result = new Map<string, { [k: string]: Json }>();
+  if (!parent || !("tags" in parent)) return result;
+  if (!Array.isArray(parent.tags)) return null;
+  const counts = new Map<string, number>();
+  for (const item of parent.tags) {
+    if (!isObj(item) || typeof item.name !== "string" || !item.name.trim()) return null;
+    const base = item.name;
+    const next = (counts.get(base) || 0) + 1;
+    counts.set(base, next);
+    let key = next === 1 ? base : `${base}#${next}`;
+    while (result.has(key)) {
+      const bump = (counts.get(base) || 0) + 1;
+      counts.set(base, bump);
+      key = `${base}#${bump}`;
+    }
+    result.set(key, item);
+  }
+  return result;
+}
+
+function diffTags(
+  tagPath: string,
+  oldTag: { [k: string]: Json } | undefined,
+  newTag: { [k: string]: Json } | undefined,
+  out: SemanticChange[]
+): void {
+  const before = indexTags(oldTag);
+  const after = indexTags(newTag);
+  if (!oldTag || !newTag) {
+    const added = !oldTag;
+    const tag = (added ? newTag : oldTag) as { [k: string]: Json };
+    const type = String(tag.tagType ?? (Array.isArray(tag.tags) ? "Folder" : "AtomicTag"));
+    out.push({
+      kind: added ? "ADDED" : "REMOVED",
+      target: tagPath,
+      property: "tag",
+      oldValue: added ? null : type,
+      newValue: added ? type : null,
+      summary: `${added ? "Added" : "Removed"} ${type}`,
+    });
+  } else {
+    const omit = before && after ? ["tags"] : [];
+    compareFlat(tagPath || "Tags / UDTs", flatten(oldTag, "", new Map(), omit), flatten(newTag, "", new Map(), omit), out);
+  }
+  if (!before || !after) return;
+  const names = Array.from(new Set([...before.keys(), ...after.keys()]));
+  for (const name of names) {
+    diffTags(tagPath ? `${tagPath} / ${name}` : name, before.get(name), after.get(name), out);
+  }
+}
+
 function semanticDiff(path: string, oldText: string | null, newText: string | null): SemanticDiffResponse {
   if (!path.endsWith(".json")) {
     return { path, resourceType: "File", supported: false, headline: "Semantic diff is available for Perspective views and JSON config resources.", changes: [] };
@@ -1890,8 +1953,28 @@ function semanticDiff(path: string, oldText: string | null, newText: string | nu
     return { path, resourceType: "JSON", supported: false, headline: "Could not parse JSON — showing text diff instead.", changes: [] };
   }
   const changes: SemanticChange[] = [];
+  const lower = path.toLowerCase();
   const isView = (isObj(a) && isObj(a.root)) || (isObj(b) && isObj(b.root));
+  const isTags = !isView && (lower === "tags.json" || lower.endsWith("/tags.json") || looksLikeTags(a) || looksLikeTags(b));
   const viewName = path.split("/").slice(-2, -1)[0] || "view";
+  if (isTags) {
+    const tagRoot = (el: Json): { [k: string]: Json } => (isObj(el) ? el : Array.isArray(el) ? { tags: el } : { value: el });
+    diffTags("", tagRoot(a), tagRoot(b), changes);
+    const added = changes.filter((c) => c.kind === "ADDED").length;
+    const removed = changes.filter((c) => c.kind === "REMOVED").length;
+    const modified = changes.filter((c) => c.kind === "MODIFIED").length;
+    const tagParts: string[] = [];
+    if (added) tagParts.push(`${added} added`);
+    if (modified) tagParts.push(`${modified} modified`);
+    if (removed) tagParts.push(`${removed} removed`);
+    return {
+      path,
+      resourceType: "Tags / UDTs",
+      supported: true,
+      headline: changes.length ? `Tags / UDTs — ${tagParts.join(", ")}` : "No semantic changes detected",
+      changes,
+    };
+  }
   if (isView) {
     // View-level props / custom / params
     compareFlat(`view / ${viewName}`, flatten(a, "", new Map(), ["root"]), flatten(b, "", new Map(), ["root"]), changes);
@@ -2017,25 +2100,30 @@ function handleGet(path: string, q: Params): unknown {
 
   if (path === "/agent/manifest") {
     const resp: AgentManifestResponse = {
-      moduleVersion: "0.2.0",
+      moduleVersion: "0.4.0",
       apiBasePath: "/data/git-studio/api",
       authHeader: "X-Ignition-API-Token",
       worktreesBaseDir: "/usr/local/bin/ignition/data/git-worktrees",
       repoIds: world.repos.filter((x) => x.initialized).map((x) => x.id),
       endpoints: [
         "GET  /agent/manifest",
-        "GET  /agent/worktrees?repoId=",
+        "GET  /overview",
         "POST /agent/worktree/claim",
-        "POST /agent/worktree/status",
+        "GET  /agent/worktrees?repoId=",
+        "GET  /agent/worktree/files?repoId=&worktreePath=&prefix=",
+        "GET  /agent/worktree/file?repoId=&worktreePath=&path=",
+        "POST /agent/worktree/file",
+        "POST /agent/worktree/delete-file",
         "POST /agent/worktree/commit",
-        "POST /agent/worktree/promote",
-        "POST /commit/restore-file",
-        "GET  /worktrees/resources?repoId=&worktreePath=",
+        "POST /agent/worktree/status",
         "GET  /diff?repoId=&path=&worktreePath=",
+        "GET  /diff/semantic?repoId=&path=&worktreePath=",
+        "GET  /conflicts?repoId=",
+        "POST /agent/worktree/promote",
       ],
       quickStartGuide: [
-        "1. Claim a worktree: POST /agent/worktree/claim { repoId, agentName, task } → returns its folder path.",
-        "2. Edit Ignition resources only inside that folder (never the live data directory).",
+        "1. Claim a worktree: POST /agent/worktree/claim { repoId, agentName, task } returns its folder path.",
+        "2. Edit files remotely via /agent/worktree/files and /agent/worktree/file (no bind mount needed).",
         "3. Commit: POST /agent/worktree/commit { repoId, worktreePath, message, markReady: true }.",
         "4. A human reviews the diff vs live in Git Studio and merges, imports or switches.",
       ].join("\n"),
@@ -2580,7 +2668,7 @@ function handlePost(path: string, b: Record<string, unknown>): ActionResponse | 
       const up = `${remote}/${branch}`;
       r.remoteBranches[up] = r.branches[branch];
       if (b.setUpstream === true || r.upstreams[branch]) r.upstreams[branch] = up;
-      return ok(`Pushed ${branch} → ${up}${force ? " (force-with-lease)" : ""}`, {
+      return ok(`Pushed ${branch} to ${up}${b.forceWithLease ? " (force-with-lease)" : ""}`, {
         detail: b.setUpstream === true ? `Branch '${branch}' set up to track '${up}'.` : null,
       });
     }

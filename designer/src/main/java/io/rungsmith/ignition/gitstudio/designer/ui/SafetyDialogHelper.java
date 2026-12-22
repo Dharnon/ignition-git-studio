@@ -21,13 +21,15 @@ import java.util.function.Function;
  *   <li>{@code WARNING_DESIGNERS_CONNECTED}: lists the connected Designers, Force Proceed re-issues the call.</li>
  *   <li>{@code WARNING_SENSITIVE}: lists the blocked sensitive paths, Force Proceed re-issues the call.</li>
  *   <li>{@code PROTECTED_MODE}: informational only &mdash; force is never offered.</li>
- *   <li>{@code ERROR}: informational only.</li>
+ *   <li>{@code RBAC_DENIED}, {@code INVALID_JSON} and {@code ERROR}: informational only.</li>
  * </ul>
  */
 public final class SafetyDialogHelper {
     public static final String WARNING_DESIGNERS = "WARNING_DESIGNERS_CONNECTED";
     public static final String WARNING_SENSITIVE = "WARNING_SENSITIVE";
     public static final String PROTECTED_MODE = "PROTECTED_MODE";
+    public static final String RBAC_DENIED = "RBAC_DENIED";
+    public static final String INVALID_JSON = "INVALID_JSON";
     public static final String ERROR = "ERROR";
 
     private SafetyDialogHelper() {
@@ -52,6 +54,14 @@ public final class SafetyDialogHelper {
                 return GitDialogs.confirm(parent, "Designers are connected", designersBody(r), "Force Proceed", true);
             case WARNING_SENSITIVE:
                 return GitDialogs.confirm(parent, "Sensitive files detected", sensitiveBody(r), "Force Proceed", true);
+            case RBAC_DENIED:
+                GitDialogs.notice(parent, "Promotion blocked by policy",
+                    header("Your role cannot promote this worktree", detail(r, "Ask a Gateway administrator for promotion access."), true));
+                return false;
+            case INVALID_JSON:
+                GitDialogs.notice(parent, "Invalid JSON",
+                    header("Fix the JSON before saving", detail(r, "Check the syntax in the Result editor."), true));
+                return false;
             case PROTECTED_MODE:
                 GitDialogs.notice(parent, "Protected deployment mode", protectedBody(r));
                 return false;
@@ -68,20 +78,32 @@ public final class SafetyDialogHelper {
      */
     public static void run(Component parent, Function<Boolean, ActionResponse> call,
                            Consumer<ActionResponse> onResult, Consumer<Throwable> onError) {
+        Consumer<ActionResponse> finish = result -> {
+            showBlock(parent, result);
+            onResult.accept(result);
+        };
         AsyncRunner.run(() -> call.apply(false), first -> {
             if (isForceable(first)) {
                 if (confirmForce(parent, first)) {
-                    AsyncRunner.run(() -> call.apply(true), onResult, onError);
+                    AsyncRunner.run(() -> call.apply(true), finish, onError);
                 } else {
                     onResult.accept(first);
                 }
                 return;
             }
-            if (first != null && !first.ok() && PROTECTED_MODE.equals(first.code())) {
-                confirmForce(parent, first);
-            }
-            onResult.accept(first);
+            finish.accept(first);
         }, onError);
+    }
+
+    static void showBlock(Component parent, ActionResponse r) {
+        if (r != null && !r.ok() && (PROTECTED_MODE.equals(r.code())
+                || RBAC_DENIED.equals(r.code()) || INVALID_JSON.equals(r.code()))) {
+            confirmForce(parent, r);
+        }
+    }
+
+    private static String detail(ActionResponse r, String fallback) {
+        return r.message() == null || r.message().isBlank() ? fallback : r.message();
     }
 
     // ------------------------------------------------------------------ dialog bodies
@@ -164,7 +186,7 @@ public final class SafetyDialogHelper {
 
     static JPanel errorBody(ActionResponse r) {
         JPanel body = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
-        String message = r.message() == null || r.message().isBlank() ? "The Gateway reported an error." : r.message();
+        String message = detail(r, "The Gateway reported an error.");
         body.add(header("Git operation failed", message, true), BorderLayout.NORTH);
         return body;
     }

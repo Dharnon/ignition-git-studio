@@ -57,6 +57,31 @@ class SafetyDialogHelperTest {
     }
 
     @Test
+    void policyAndJsonBlocksOnlyShowNotices() {
+        for (String code : List.of("RBAC_DENIED", "INVALID_JSON")) {
+            assertFalse(SafetyDialogHelper.isForceable(fail(code)));
+            List<Boolean> flags = new ArrayList<>();
+            SafetyDialogHelper.run(null, force -> {
+                flags.add(force);
+                return fail(code);
+            }, result -> assertEquals(code, result.code()), error -> { throw new AssertionError(error); });
+            assertEquals(List.of(false), flags);
+        }
+        assertEquals(List.of("Promotion blocked by policy [notice]", "Invalid JSON [notice]"), shown);
+    }
+
+    @Test
+    void policyBlockAfterDesignerWarningOffersNoFurtherRetry() {
+        List<Boolean> flags = new ArrayList<>();
+        SafetyDialogHelper.run(null, force -> {
+            flags.add(force);
+            return fail(force ? "RBAC_DENIED" : "WARNING_DESIGNERS_CONNECTED");
+        }, result -> assertEquals("RBAC_DENIED", result.code()), error -> { throw new AssertionError(error); });
+        assertEquals(List.of(false, true), flags);
+        assertEquals(List.of("Designers are connected [confirm:Force Proceed]", "Promotion blocked by policy [notice]"), shown);
+    }
+
+    @Test
     void protectedModeNeverOffersForce() {
         assertFalse(SafetyDialogHelper.confirmForce(null, fail("PROTECTED_MODE")));
         assertEquals(1, shown.size());

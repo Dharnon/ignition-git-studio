@@ -101,7 +101,7 @@ class DesignerUiSnapshotTest {
 
         // left sidebar: working tree, agents, local branches
         var sidebar = workspace.getSidebar();
-        assertEquals("\u25cf 7 changed", sidebar.workingTreeText());
+        assertEquals("7 changed", sidebar.workingTreeText());
         assertEquals(2, sidebar.agentCount());
         assertEquals(5, sidebar.branchCount(), "local branches only");
         assertEquals("claude", workspace.getAgentWorktrees().get(0).meta().agentName());
@@ -286,10 +286,10 @@ class DesignerUiSnapshotTest {
     @Test
     void statusBarPillShowsBranchChangesAndReadyAgents() {
         GitStatusBarWidget widget = workspace.getStatusBarWidget();
-        assertEquals("\u2387 main \u21911 \u00b7 \u25cf 7 \u00b7 1 agent ready", widget.getDisplayText());
+        assertEquals("main \u21911 \u00b7 7 changed \u00b7 1 agent ready", widget.getDisplayText());
 
         widget.update(new GitStatusBarWidget.State("main", false, 0, 0, 0, widget.getState().branches(), java.util.List.of()));
-        assertEquals("\u2387 main \u00b7 \u2713 clean", widget.getDisplayText());
+        assertEquals("main \u00b7 clean", widget.getDisplayText());
         workspace.refreshAll();
     }
 
@@ -297,13 +297,17 @@ class DesignerUiSnapshotTest {
     void quickSwitcherListsBranchesAgentsAndActions() {
         GitStatusBarWidget widget = workspace.getStatusBarWidget();
         JPopupMenu menu = widget.buildPopup();
+        for (String title : java.util.List.of("Switch branch", "Agent worktrees")) {
+            assertTrue(V03TestSupport.all(menu, JMenuItem.class).stream()
+                .anyMatch(entry -> !entry.isEnabled() && title.equals(entry.getText())));
+        }
         JMenuItem main = item(menu, "branch:main");
         assertFalse(main.isEnabled(), "current branch");
         JMenuItem hotfix = item(menu, "branch:hotfix/oee-query");
         assertTrue(hotfix.isEnabled());
         JMenuItem claude = item(menu, "agent:claude");
-        assertTrue(claude.getText().contains("Alarm Banner KPI redesign") && claude.getText().contains("READY"));
-        assertTrue(item(menu, "agent:codex").getText().contains("WORKING"));
+        assertTrue(claude.getText().contains("Alarm Banner KPI redesign") && claude.getText().contains("Ready"));
+        assertTrue(item(menu, "agent:codex").getText().contains("Working"));
         assertNotNull(item(menu, "quickCommit"));
         assertNotNull(item(menu, "openStudio"));
 

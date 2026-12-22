@@ -81,6 +81,13 @@ public final class GitIcons {
     public static Icon theme() { return theme(14, null); }
     public static Icon theme(int size, Color color) { return icon(size, color, GitIcons::paintTheme); }
 
+    public static Icon sidebar(int size) {
+        return icon(size, () -> GitThemePalette.current().accent(), (g, s) -> {
+            g.draw(new RoundRectangle2D.Float(s * .1f, s * .14f, s * .8f, s * .72f, s * .22f, s * .22f));
+            g.draw(new Line2D.Float(s * .38f, s * .14f, s * .38f, s * .86f));
+        });
+    }
+
     public static Icon gitLogo(int size) {
         return icon(size, () -> GitThemePalette.current().accent(), GitIcons::paintBranch);
     }

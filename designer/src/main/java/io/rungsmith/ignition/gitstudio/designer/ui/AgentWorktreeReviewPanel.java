@@ -80,11 +80,15 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
     private int diffGeneration;
 
     public AgentWorktreeReviewPanel(WorkspaceHost host, Callbacks callbacks) {
+        this(host, callbacks, false);
+    }
+
+    AgentWorktreeReviewPanel(WorkspaceHost host, Callbacks callbacks, boolean popOut) {
         super(new BorderLayout());
         this.host = host;
         this.callbacks = callbacks;
 
-        backButton = Ui.button("\u2190 Commit Tree", GitButton.Variant.GHOST, e -> callbacks.close());
+        backButton = Ui.button(popOut ? "Close" : "Commit tree", GitButton.Variant.GHOST, e -> callbacks.close());
         applyButton = Ui.button("Apply & Merge to Live", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> applyAndMerge());
         importButton = Ui.button("Import Resources", c -> GitIcons.pull(13, c), GitButton.Variant.DEFAULT, e -> importResources());
         switchButton = Ui.button("Switch Designer to Branch", c -> GitIcons.branch(13, c), GitButton.Variant.DEFAULT, e -> switchDesigner());
@@ -93,7 +97,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         removeButton = Ui.button("Remove", c -> GitIcons.trash(13, c), GitButton.Variant.DANGER, e -> remove());
         saveNoteButton = Ui.button("Save Note", GitButton.Variant.GHOST, e -> saveNote());
         commitButton = Ui.button("Commit", c -> GitIcons.commit(13, c), GitButton.Variant.DEFAULT, e -> commit(false));
-        commitReadyButton = Ui.button("Commit & Mark Ready", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> commit(true));
+        commitReadyButton = Ui.button("Commit & Mark Ready", c -> GitIcons.commit(13, c), GitButton.Variant.DEFAULT, e -> commit(true));
+        backButton.setName("closeReviewButton");
         applyButton.setName("applyMergeButton");
         importButton.setName("importResourcesButton");
         switchButton.setName("switchDesignerButton");
@@ -153,8 +158,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         resourceTable.setName("agentResourceTable");
         resourceTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         resourceTable.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
-        String[] titles = {"Ignition Resource", "Category", "Vs Live"};
-        int[] widths = {170, 140, 140};
+        String[] titles = {"Ignition resource", "Category", "Vs live"};
+        int[] widths = {210, 135, 105};
         ResourceRenderer renderer = new ResourceRenderer();
         for (int i = 0; i < titles.length; i++) {
             TableColumn col = new TableColumn(i, widths[i]);
@@ -168,7 +173,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
             }
         });
         JPanel resLeft = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
-        resLeft.add(Ui.bold(Ui.label("Changed Resources")));
+        resLeft.add(Ui.bold(Ui.label("Changed resources")));
         resLeft.add(resourceCount);
         resourceHeader.add(resLeft, BorderLayout.WEST);
         JScrollPane resScroll = Ui.scroll(resourceTable);
@@ -187,9 +192,11 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     // ------------------------------------------------------------------ data
 
-    /** Displays {@code newInfo} and loads the live diff of its first changed resource. */
+    /** Refreshes the live diff, keeping the selected resource within the same checkout. */
     public void show(AgentWorktreeInfo newInfo) {
         String previousPath = worktreePath();
+        WorktreeResourceInfo previous = selectedResource();
+        diffGeneration++; // Also invalidate pending requests when the new table is empty.
         this.info = newInfo;
         if (newInfo == null) {
             showNothing();
@@ -239,17 +246,37 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         repaint();
 
         int first = resourceModel.firstNonSame();
+        if (previous != null && previousPath != null && previousPath.equals(worktreePath())) {
+            for (int i = 0; i < resources.size(); i++) {
+                WorktreeResourceInfo candidate = resources.get(i);
+                if (previous.key() != null ? previous.key().equals(candidate.key())
+                        : previous.relativePath() != null && previous.relativePath().equals(candidate.relativePath())) {
+                    first = i;
+                    break;
+                }
+            }
+        }
         if (first >= 0) {
-            resourceTable.getSelectionModel().setSelectionInterval(first, first);
-            diffSelectedResource();
+            // The selection listener requests exactly one fresh diff.
+            resourceTable.setRowSelectionInterval(first, first);
+            Ui.scrollToVisible(resourceTable, resourceTable.getCellRect(first, 0, true));
         } else {
             diffViewer.showMessage("empty", "No resource changes", "This worktree does not change any Ignition resource "
                 + "compared with the live files.", Ui.Tone.MUTED);
         }
     }
 
+    void showCleanedUp() {
+        show(null);
+        titleLabel.setText("Merged and cleaned up");
+        diffViewer.showMessage("empty", "Worktree removed", "This checkout is no longer available.", Ui.Tone.MUTED);
+        revalidate();
+        repaint();
+    }
+
     private void showNothing() {
         info = null;
+        noteField.setText("");
         badgeRow.removeAll();
         titleLabel.setText("Select an agent worktree");
         metaRow.removeAll();
@@ -268,10 +295,14 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return info == null || info.worktree() == null ? null : info.worktree().path();
     }
 
-    private void updateButtons() {
-        boolean has = info != null && worktreePath() != null;
+    private boolean canPromote() {
         String status = AgentUi.status(info);
-        boolean open = has && !"MERGED".equals(status) && !"ABANDONED".equals(status);
+        return worktreePath() != null && !"MERGED".equals(status) && !"ABANDONED".equals(status);
+    }
+
+    private void updateButtons() {
+        boolean has = worktreePath() != null;
+        boolean open = canPromote();
         applyButton.setEnabled(open);
         importButton.setEnabled(open && resourceModel.getRowCount() > 0);
         switchButton.setEnabled(open && info.worktree().branch() != null);
@@ -281,6 +312,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         lockButton.setText(locked ? "Unlock" : "Lock");
         lockButton.tinted(c -> locked ? GitIcons.unlock(13, c) : GitIcons.lock(13, c));
         removeButton.setEnabled(has && !info.worktree().main());
+        noteField.setEnabled(has);
         saveNoteButton.setEnabled(has);
         commitButton.setEnabled(has);
         commitReadyButton.setEnabled(open);
@@ -337,23 +369,22 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     private void promote(String mode, String title, String message, String okText, String doneMessage, boolean offerCleanup) {
         String path = worktreePath();
-        if (path == null) {
+        if (!canPromote()) {
             return;
         }
         JCheckBox cleanup = offerCleanup ? Ui.checkBox("Remove the worktree after promoting", false) : null;
         if (!GitDialogs.confirm(host.dialogParent(), title, confirmBody(message, cleanup), okText, false)) {
             return;
         }
+        // A refresh may have completed while the modal confirmation was open.
+        if (!path.equals(worktreePath()) || !canPromote()) {
+            return;
+        }
         final boolean cleanupWanted = cleanup != null && cleanup.isSelected();
         final String repo = host.repoId();
         SafetyDialogHelper.run(host.dialogParent(),
             force -> host.client().promoteAgentWorktree(repo, path, mode, cleanupWanted, force),
-            r -> {
-                host.afterLiveFilesChanged(r, doneMessage);
-                if (r != null && r.ok() && cleanupWanted) {
-                    callbacks.close();
-                }
-            }, host::onError);
+            r -> host.afterLiveFilesChanged(r, doneMessage), host::onError);
     }
 
     public void applyAndMerge() {
@@ -593,7 +624,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         String path = worktreePath();
         SafetyDialogHelper.run(host.dialogParent(),
             force -> host.client().commitAgentWorktree(repo, path, message, null, null, markReady, force),
-            r -> after(r, markReady ? "Committed and marked READY" : "Committed in worktree"), host::onError);
+            r -> after(r, markReady ? "Committed and marked ready" : "Committed in worktree"), host::onError);
     }
 
     private void after(ActionResponse r, String ok) {
@@ -650,6 +681,9 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
     }
 
     public void dispose() {
+        info = null;
+        updateButtons();
+        diffGeneration++;
         diffViewer.dispose();
     }
 
@@ -700,7 +734,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return switch (comparison == null ? "" : comparison) {
             case "SAME" -> new GitThemePalette.PillColors(Ui.blend(p.success(), p.surface(), 0.14f), p.success(), p.success());
             case "MODIFIED" -> new GitThemePalette.PillColors(p.warningBg(), p.warningBorder(), p.warning());
-            case "ONLY_IN_WORKTREE" -> new GitThemePalette.PillColors(p.accentBg(), p.accent(), p.accent());
+            case "ONLY_IN_WORKTREE" -> p.pillColors("HEAD");
             case "ONLY_IN_LIVE" -> new GitThemePalette.PillColors(p.dangerBg(), p.dangerBorder(), p.danger());
             default -> new GitThemePalette.PillColors(p.surfaceElevated(), p.border(), p.textMuted());
         };

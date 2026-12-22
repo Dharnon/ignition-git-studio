@@ -28,6 +28,7 @@ import {
 } from "./Icons";
 import {
   AGENT_STATUSES,
+  displayLabel,
   ActionRunner,
   AgentBadge,
   ConfirmRequest,
@@ -39,10 +40,10 @@ import {
 } from "./shared";
 
 const COMPARISON: Record<string, { label: string; cls: string; hint: string }> = {
-  MODIFIED: { label: "MODIFIED", cls: "is-modified", hint: "Differs from the live Gateway resource" },
-  ONLY_IN_WORKTREE: { label: "NEW", cls: "is-new", hint: "Exists only in this worktree" },
-  ONLY_IN_LIVE: { label: "ONLY LIVE", cls: "is-live", hint: "Exists only on the live Gateway" },
-  SAME: { label: "SAME", cls: "is-same", hint: "Identical to the live Gateway resource" },
+  MODIFIED: { label: "Modified", cls: "is-modified", hint: "Differs from the live Gateway resource" },
+  ONLY_IN_WORKTREE: { label: "New", cls: "is-new", hint: "Exists only in this worktree" },
+  ONLY_IN_LIVE: { label: "Only live", cls: "is-live", hint: "Exists only on the live Gateway" },
+  SAME: { label: "Same", cls: "is-same", hint: "Identical to the live Gateway resource" },
 };
 
 const comparisonOf = (s: string) => COMPARISON[s] || { label: s, cls: "is-same", hint: s };
@@ -176,7 +177,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
   const setStatus = (status: AgentWorktreeStatus) => {
     if (meta?.status === status) return;
     onAction(`Mark ${status}`, () => gitApi.setAgentWorktreeStatus(repoId, wt.path, status), {
-      successTitle: `${task} → ${status}`,
+      successTitle: `${task} - ${displayLabel(status)}`,
     });
   };
 
@@ -187,8 +188,8 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
       title: "Apply & Merge to Live",
       message: (
         <>
-          Merge <span className="igs-mono">{branchLabel}</span> into{" "}
-          <span className="igs-mono">{currentBranch || "HEAD"}</span> on the live Gateway. Ignition rescans so{" "}
+          Merge <span>{branchLabel}</span> into{" "}
+          <span>{currentBranch || "HEAD"}</span> on the live Gateway. Ignition rescans so{" "}
           {changedTotal > 0 ? `${changedTotal} changed resource${changedTotal === 1 ? "" : "s"}` : "the changes"} load without a
           restart.{designersNote}
           {info.hasConflictsWithLive && (
@@ -235,7 +236,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
       title: "Switch Live Gateway to Branch",
       message: (
         <>
-          Check out <span className="igs-mono">{branchLabel}</span> directly on the live Gateway. The worktree releases the
+          Check out <span>{branchLabel}</span> directly on the live Gateway. The worktree releases the
           branch first; live project and config resources are rewritten to match it.{designersNote}
         </>
       ),
@@ -266,11 +267,11 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
 
   const doRemove = () =>
     onConfirm({
-      title: "Remove Worktree",
+      title: "Remove worktree",
       message: (
         <>
-          Remove <strong>{task}</strong> at <span className="igs-mono">{wt.path}</span>? The branch{" "}
-          <span className="igs-mono">{branchLabel}</span> is kept.
+          Remove <strong>{task}</strong> at <span>{wt.path}</span>? The branch{" "}
+          <span>{branchLabel}</span> is kept.
           {wt.dirtyCount > 0 && (
             <strong style={{ color: "var(--igs-amber)" }}>
               {" "}
@@ -279,7 +280,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
           )}
         </>
       ),
-      confirmLabel: "Remove Worktree",
+      confirmLabel: "Remove worktree",
       tone: "danger",
       checkboxLabel: wt.dirtyCount > 0 || wt.locked ? "Force (discard changes / ignore lock)" : undefined,
       onConfirm: (force) => {
@@ -296,7 +297,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
     onAction(
       `Commit in ${wt.name}`,
       (force) => gitApi.commitAgentWorktree(repoId, wt.path, msg, { markReady, forceSensitive: force }),
-      { successTitle: markReady ? "Committed · marked READY" : "Committed in worktree", onSuccess: () => setMessage("") }
+      { successTitle: markReady ? "Committed and marked ready" : "Committed in worktree", onSuccess: () => setMessage("") }
     );
   };
 
@@ -309,7 +310,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
       const pushed = await onAction(
         `Push ${branch}`,
         // The runner's safety "force" flag must never turn into a force-push.
-        () => gitApi.pushRemote(repoId, undefined, branch, false, true),
+        (force) => gitApi.pushRemote(repoId, undefined, branch, { force, forceWithLease: false, setUpstream: true }),
         { successTitle: `Pushed ${branch}` }
       );
       if (!pushed) return;
@@ -331,7 +332,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
       <header className="igs-view-head">
         <div className="igs-view-head-row">
           <button type="button" className="igs-btn igs-btn-ghost igs-btn-sm" onClick={onBack} title="Back to commit tree (Alt+1)">
-            <IconArrowLeft size={13} /> Commit Tree
+            <IconArrowLeft size={13} /> Commit tree
           </button>
           <AgentBadge name={agent} size="md" />
           <h2 className="igs-view-title igs-truncate" title={task}>
@@ -348,29 +349,29 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
                   onClick={() => setStatus(s)}
                   aria-pressed={status === s}
                 >
-                  {s === "ABANDONED" ? "ABANDON" : s}
+                  {s === "ABANDONED" ? "Abandon" : displayLabel(s)}
                 </button>
               ))}
             </div>
           )}
         </div>
         <div className="igs-view-head-row igs-view-meta">
-          <button type="button" className="igs-chip igs-mono" onClick={() => copy(wt.branch || wt.headSha, "Branch")} title="Copy branch">
+          <button type="button" className="igs-chip" onClick={() => copy(wt.branch || wt.headSha, "Branch")} title="Copy branch">
             <IconGitBranch size={11} />
             <span className="igs-truncate">{branchLabel}</span>
           </button>
-          <button type="button" className="igs-chip igs-mono" onClick={() => copy(wt.path, "Path")} title={`Copy path\n${wt.path}`}>
+          <button type="button" className="igs-chip" onClick={() => copy(wt.path, "Path")} title={`Copy path\n${wt.path}`}>
             <IconWorktree size={11} />
-            <span className="igs-truncate">{wt.path}</span>
+            Copy path
             <IconCopy size={10} />
           </button>
           {meta?.baseBranch && (
             <span className="igs-chip-text">
-              from <span className="igs-mono">{meta.baseBranch}</span>
+              from <span>{meta.baseBranch}</span>
             </span>
           )}
-          {info.aheadOfBase > 0 && <span className="igs-chip-text igs-accent-text">↑{info.aheadOfBase} ahead</span>}
-          {wt.dirtyCount > 0 && <span className="igs-chip-text igs-amber-text">● {wt.dirtyCount} uncommitted</span>}
+          {info.aheadOfBase > 0 && <span className="igs-chip-text igs-accent-text">{info.aheadOfBase} ahead</span>}
+          {wt.dirtyCount > 0 && <span className="igs-chip-text igs-amber-text">{wt.dirtyCount} uncommitted</span>}
           {wt.locked && (
             <span className="igs-chip-text" title={wt.lockReason || undefined}>
               <IconLock size={11} /> locked
@@ -393,13 +394,13 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
             <div className="igs-pr-body">
               <div className="igs-pr-title">
                 {pr.supported && pr.compareUrl ? "Branch pushed — open a pull request" : "Branch pushed"}
-                <span className="igs-pr-provider">{pr.provider}</span>
-                <span className="igs-mono igs-pr-refs">
-                  {pr.remoteName}: {pr.baseBranch} ← {pr.branch}
+                <span className="igs-pr-provider">{displayLabel(pr.provider || "Remote")}</span>
+                <span className="igs-pr-refs">
+                  {pr.remoteName}: {pr.branch} into {pr.baseBranch}
                 </span>
               </div>
               {pr.compareUrl ? (
-                <a className="igs-pr-link igs-mono" href={pr.compareUrl} target="_blank" rel="noopener noreferrer" title={pr.compareUrl}>
+                <a className="igs-pr-link" href={pr.compareUrl} target="_blank" rel="noopener noreferrer" title={pr.compareUrl}>
                   {pr.compareUrl}
                 </a>
               ) : (
@@ -412,7 +413,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
                 <button type="button" className="igs-btn igs-btn-sm" onClick={() => copy(pr.compareUrl as string, "PR link")}>
                   <IconCopy size={12} /> Copy
                 </button>
-                <a className="igs-btn igs-btn-primary igs-btn-sm" href={pr.compareUrl} target="_blank" rel="noopener noreferrer">
+                <a className="igs-btn igs-btn-sm" href={pr.compareUrl} target="_blank" rel="noopener noreferrer">
                   <IconExternal size={12} /> Open PR
                 </a>
               </span>
@@ -433,7 +434,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
           >
             <IconGitMerge size={13} /> Apply &amp; Merge to Live
           </button>
-          <button type="button" className="igs-btn igs-btn-teal" disabled={busy || changedTotal === 0} onClick={doImportAll} title="Copy changed resources into live as uncommitted changes">
+          <button type="button" className="igs-btn" disabled={busy || changedTotal === 0} onClick={doImportAll} title="Copy changed resources into live as uncommitted changes">
             <IconImport size={13} /> Import Resources
           </button>
           <button type="button" className="igs-btn" disabled={busy || wt.detached} onClick={doSwitch} title="Check out this branch on the live Gateway">
@@ -441,7 +442,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
           </button>
           <button
             type="button"
-            className="igs-btn igs-btn-violet"
+            className="igs-btn"
             disabled={busy || prBusy || wt.detached || !wt.branch}
             onClick={doPushAndPr}
             title={wt.detached ? "Detached worktrees have no branch to push" : `Push ${wt.branch} to the remote and open a pull/merge request`}
@@ -474,7 +475,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
           />
           <label className="igs-checkbox-label">
             <input type="checkbox" checked={markReady} onChange={(e) => setMarkReady(e.target.checked)} />
-            Mark as Ready
+            Mark as ready
           </label>
           <button type="submit" className="igs-btn igs-btn-sm" disabled={busy || !message.trim()}>
             <IconCheck size={12} /> Commit
@@ -503,7 +504,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
               grouped.map(([cat, list]) => (
                 <div key={cat}>
                   <div className="igs-wt-res-cat">
-                    {cat} <span style={{ opacity: 0.7 }}>({list.length})</span>
+                    {displayLabel(cat)} <span style={{ opacity: 0.7 }}>({list.length})</span>
                   </div>
                   {list.map((r) => {
                     const m = comparisonOf(r.liveComparison);
@@ -517,7 +518,7 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
                       >
                         <span style={{ minWidth: 0, flex: 1 }}>
                           <span className="igs-truncate igs-res-name">{r.displayName}</span>
-                          <span className="igs-mono igs-truncate igs-res-path">{r.relativePath}</span>
+                          <span className="igs-truncate igs-res-path">{r.relativePath.split("/").slice(-3).join("/")}</span>
                         </span>
                         <span className="igs-scope-pill">{scopeLabel(r.scope)}</span>
                         <span className={`igs-cmp-pill ${m.cls}`} title={m.hint}>
@@ -539,12 +540,12 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
             onRetry={() => loadDiff()}
             onLoadSemanticDiff={selected ? () => gitApi.getSemanticDiff({ repoId, path: selected, worktreePath: wt.path }) : undefined}
             emptyMessage="Select a resource to diff it against the live Gateway."
-            contextLabel="Diff vs Live"
+            contextLabel="Diff vs live"
             headerActions={
               selectedRes && (selectedRes.liveComparison === "MODIFIED" || selectedRes.liveComparison === "ONLY_IN_WORKTREE") ? (
                 <button
                   type="button"
-                  className="igs-btn igs-btn-teal igs-btn-sm"
+                  className="igs-btn igs-btn-sm"
                   disabled={busy}
                   onClick={() => doImportOne(selectedRes)}
                   title="Copy only this resource into the live Gateway"

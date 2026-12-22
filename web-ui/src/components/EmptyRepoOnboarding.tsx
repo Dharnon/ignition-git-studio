@@ -25,10 +25,10 @@ export const EmptyRepoOnboarding: React.FC<EmptyRepoOnboardingProps> = ({
         <p className="igs-onboarding-desc">
           This {repo.kind === "GATEWAY_DATA" ? "Ignition 8.3 Gateway data directory" : "Ignition project"} is
           not yet tracked by Git. Initializing creates a repository at{" "}
-          <span className="igs-mono" style={{ color: "var(--igs-text)" }}>
+          <span style={{ color: "var(--igs-text)" }}>
             {repo.path}
           </span>{" "}
-          with an Ignition 8.3–safe <span className="igs-mono">.gitignore</span> so secrets, internal
+          with an Ignition 8.3–safe <span>.gitignore</span> so secrets, internal
           databases, logs, and linked worktrees are never accidentally committed.
         </p>
 
@@ -39,13 +39,13 @@ export const EmptyRepoOnboarding: React.FC<EmptyRepoOnboardingProps> = ({
             </h4>
             <ul>
               <li>
-                <span className="igs-mono">projects/</span> (Perspective, Scripts, Queries)
+                <span>projects/</span> (Perspective, Scripts, Queries)
               </li>
               <li>
-                <span className="igs-mono">config/resources/core/</span> (8.3 JSON config)
+                <span>config/resources/core/</span> (8.3 JSON config)
               </li>
               <li>
-                <span className="igs-mono">config/resources/dev|prod/</span> (mode overlays)
+                <span>config/resources/dev|prod/</span> (mode overlays)
               </li>
             </ul>
           </div>
@@ -55,14 +55,14 @@ export const EmptyRepoOnboarding: React.FC<EmptyRepoOnboardingProps> = ({
             </h4>
             <ul>
               <li>
-                <span className="igs-mono">config/local/</span> &amp; secret keys / certs
+                <span>config/local/</span> &amp; secret keys / certs
               </li>
               <li>
-                <span className="igs-mono">db/</span>, <span className="igs-mono">logs/</span>,{" "}
-                <span className="igs-mono">temp/</span>, <span className="igs-mono">jar-cache/</span>
+                <span>db/</span>, <span>logs/</span>,{" "}
+                <span>temp/</span>, <span>jar-cache/</span>
               </li>
               <li>
-                <span className="igs-mono">git-worktrees/</span> linked checkout directory
+                <span>git-worktrees/</span> linked checkout directory
               </li>
             </ul>
           </div>
@@ -82,11 +82,11 @@ export const EmptyRepoOnboarding: React.FC<EmptyRepoOnboardingProps> = ({
               htmlFor="igs-init-branch"
               style={{ fontSize: 12, color: "var(--igs-text-muted)", fontWeight: 600 }}
             >
-              Default Branch
+              Default branch
             </label>
             <input
               id="igs-init-branch"
-              className="igs-input igs-mono"
+              className="igs-input"
               style={{ width: 130 }}
               value={defaultBranch}
               onChange={(e) => setDefaultBranch(e.target.value)}

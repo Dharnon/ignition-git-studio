@@ -1,4 +1,4 @@
-# Ignition Git Studio v0.3.0 — MCP, REST API & Ignition 8.3 Reference
+# Ignition Git Studio v0.4.0 — MCP, REST API & Ignition 8.3 Reference
 
 Detailed reference for the [`ignition-git-studio`](../SKILL.md) skill.
 
@@ -24,7 +24,7 @@ Requires Node.js 22+ (zero `npm install`). Add to **Claude Code**, **Codex**, **
 }
 ```
 
-### The 10 MCP Tools (`git-studio-mcp.mjs` v0.3.0)
+### The 14 MCP Tools (`git-studio-mcp.mjs` v0.4.0)
 
 | Tool | Method & Route | Parameters (`*` required) |
 |---|---|---|
@@ -32,6 +32,10 @@ Requires Node.js 22+ (zero `npm install`). Add to **Claude Code**, **Codex**, **
 | `ignition_git_repos` | `GET /overview` | *(none)* |
 | `ignition_git_claim_worktree` | `POST /agent/worktree/claim` | `agentName*`, `task*`, `repoId`, `name`, `branch`, `baseRef` |
 | `ignition_git_list_worktrees` | `GET /agent/worktrees` | `repoId` |
+| `ignition_git_list_worktree_files` | `GET /agent/worktree/files` | `worktreePath*`, `repoId`, `prefix` |
+| `ignition_git_read_worktree_file` | `GET /agent/worktree/file` | `worktreePath*`, `path*`, `repoId` |
+| `ignition_git_write_worktree_file` | `POST /agent/worktree/file` | `worktreePath*`, `path*`, `content*`, `repoId`, `allowInvalidJson` |
+| `ignition_git_delete_worktree_file` | `POST /agent/worktree/delete-file` | `worktreePath*`, `path*`, `repoId` |
 | `ignition_git_commit_worktree` | `POST /agent/worktree/commit` | `worktreePath*`, `message*`, `repoId`, `authorName`, `authorEmail`, `markReady`, `forceSensitive`, `force` |
 | `ignition_git_set_worktree_status` | `POST /agent/worktree/status` | `worktreePath*`, `status*` (`WORKING\|READY\|MERGED\|ABANDONED`), `repoId`, `note` |
 | `ignition_git_diff_worktree` | `GET /diff` | `worktreePath*`, `path*`, `repoId` |
@@ -52,6 +56,10 @@ Auth header: `X-Ignition-API-Token: <token>` (`PermissionType.READ` for `GET`, `
 | `GET /overview` | — | Gateway info, engine mode, connected Designers, and all repos (`gateway-data`, `project:<name>`) |
 | `GET /agent/worktrees` | `repoId` | Linked worktrees + `meta`, `aheadOfBase`, `changedResources`, `hasConflictsWithLive` |
 | `POST /agent/worktree/claim` | `{ repoId, agentName, task, name?, branch?, baseRef? }` | Creates branch `agent/<agent>/<slug>` & linked worktree |
+| `GET /agent/worktree/files` | `repoId, worktreePath, prefix?` | Sorted entries with `path, sizeBytes, category, binary` |
+| `GET /agent/worktree/file` | `repoId, worktreePath, path` | `worktreePath, path, content, exists, binary, sizeBytes` |
+| `POST /agent/worktree/file` | `{ repoId, worktreePath, path, content, allowInvalidJson? }` | Create parent directories and replace the whole file |
+| `POST /agent/worktree/delete-file` | `{ repoId, worktreePath, path }` | Delete one file if present |
 | `POST /agent/worktree/status` | `{ repoId, worktreePath, status, note? }` | Status: `WORKING`, `READY`, `MERGED`, `ABANDONED` |
 | `POST /agent/worktree/commit` | `{ repoId, worktreePath, message, authorName?, authorEmail?, markReady?, forceSensitive? }` | Stages & commits inside worktree only |
 | `POST /agent/worktree/promote` | `{ repoId, worktreePath, mode?, cleanup?, force? }` | `merge` (default), `import`, or `switch` (detached HEAD); triggers Gateway rescan |
@@ -86,9 +94,38 @@ curl -sS -G -H "X-Ignition-API-Token: $IGNITION_API_TOKEN" \
 
 ---
 
-## 3. Docker Bind-Mount Path Translation
+## 3. Remote editing without Docker bind-mounts
 
-When Ignition 8.3 runs in Docker, mount `data/git-worktrees` onto the host so agents can edit files
+Use the four file tools above or the bundled CLI. Set `WT` to the absolute Gateway path from
+the claim and `IGNITION_DEFAULT_REPO` to the same repository.
+
+```bash
+cli=/srv/factory/repos/ignition-git-studio/.agents/skills/ignition-git-studio/scripts/git-studio-cli.mjs
+node "$cli" files --worktree "$WT" --prefix ignition/
+node "$cli" read-file --worktree "$WT" --path ignition/script-python/demo/code.py
+node "$cli" write-file --worktree "$WT" --path ignition/script-python/demo/code.py --file ./code.py
+printf 'test\n' | node "$cli" write-file --worktree "$WT" --path scratch.txt --file -
+node "$cli" write-file --worktree "$WT" --path scratch.txt --content 'done'
+node "$cli" delete-file --worktree "$WT" --path scratch.txt
+```
+
+File paths are relative to the verified linked worktree. Sensitive files, reserved paths, and
+symlinks are excluded. Reads and writes are capped at 512 KiB. Missing files return
+`exists=false` and empty content. Binary files return `binary=true` and empty content.
+Supply one complete UTF-8 replacement per write. JSON is validated by default, including
+manual conflict resolutions. Use `allowInvalidJson=true` (CLI `--allow-invalid-json`) only
+for intentional exceptions. Review the diff before committing.
+
+Gateway administrators can set `-Dgitstudio.promoteActors=Ada,Bob` to restrict promotion,
+merge, checkout, branch creation with checkout, merge completion and abort, file restore,
+discard and pull. The allowlist is case-insensitive. Designer RPC identifies callers as
+`designer`. Set `-Dgitstudio.blockApiTokenPromote=true` to require a human session for
+promotion. Neither policy can be bypassed with `force`. Remote pushes require an explicit
+`forceWithLease` to request that mode.
+
+### Optional host path translation
+
+For local filesystem access in Docker, optionally mount `data/git-worktrees` onto the host so agents can edit files
 with normal filesystem tools:
 
 ```bash
@@ -114,12 +151,14 @@ The CLI helper (`scripts/git-studio-cli.mjs`) preserves the Gateway's canonical 
 
 ## 4. Action Response Codes
 
-Every write endpoint returns `{ ok, message, code, detail, rescanned, activeDesigners, blockedPaths }`.
+Standard action responses contain `{ ok, message, code, detail, rescanned, activeDesigners, blockedPaths }`.
 
 | `code` | Meaning | What the agent must do |
 |---|---|---|
 | `OK` | Operation succeeded | Proceed; record `detail` (e.g. commit SHA) |
-| `WARNING_SENSITIVE` | Sensitive files detected (`blockedPaths`) | **Stop.** Remove secrets/credential files or ask the user before retrying with `--force-sensitive` |
+| `WARNING_SENSITIVE` | Sensitive or reserved paths (`blockedPaths`) | Stop. File operations cannot override this check. |
+| `INVALID_JSON` | Invalid JSON syntax | Correct the content before retrying |
+| `RBAC_DENIED` | Caller policy denied the operation (HTTP 403) | Leave the worktree for an authorized reviewer |
 | `WARNING_DESIGNERS_CONNECTED` | Active Designers listed in `activeDesigners` | **Stop.** Report connected sessions; only force if user explicitly approves |
 | `PROTECTED_MODE` | Gateway running in protected mode (e.g. `prod`) | **Stop.** Cannot mutate live tree; leave worktree `READY` |
 | `MERGE_CONFLICT` | Merge hit conflicts (`blockedPaths`) | **Stop.** Leave worktree intact and report conflicting paths for the visual Conflict Resolver |

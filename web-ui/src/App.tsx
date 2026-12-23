@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gitApi } from "./api/gitApi";
 import {
   ActionResponse,
@@ -14,6 +14,7 @@ import {
   WorktreeInfo,
 } from "./types/git";
 import { shortSha } from "./utils/format";
+import { applyGatewayHostLayout } from "./utils/gatewayHostLayout";
 import { ClaimWorktreeModal, ConnectAgentModal } from "./components/AgentModals";
 import { AgentWorktreeReview } from "./components/AgentWorktreeReview";
 import { ChangesView } from "./components/ChangesView";
@@ -757,9 +758,12 @@ const GitStudioInner: React.FC = () => {
   const [safetyBusy, setSafetyBusy] = useState(false);
   const safetyRef = useRef<SafetyState | null>(null);
   safetyRef.current = safety;
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // Anything stacked above the Sync hub must swallow Escape before the hub does.
   const stackedRef = useRef(false);
   stackedRef.current = !!(modal || confirm || safety);
+
+  useLayoutEffect(() => applyGatewayHostLayout(rootRef.current), [theme]);
 
   useEffect(() => storageSet(THEME_KEY, theme), [theme]);
   useEffect(() => {
@@ -1306,7 +1310,7 @@ const GitStudioInner: React.FC = () => {
   };
 
   return (
-    <div className={`igs-root igs-theme-${theme}`} data-igs-version={APP_VERSION}>
+    <div ref={rootRef} className={`igs-root igs-theme-${theme}`} data-igs-version={APP_VERSION}>
       <TopBar
         overview={overview}
         activeRepo={activeRepo}

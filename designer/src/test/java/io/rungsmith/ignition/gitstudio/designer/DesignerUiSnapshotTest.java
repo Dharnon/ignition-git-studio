@@ -155,8 +155,8 @@ class DesignerUiSnapshotTest {
         assertNotNull(review.selectedResource());
         assertTrue(review.getDiffViewer().highlightedRowCount() > 0, "Diff vs Live is rendered");
         assertTrue(review.getApplyButton().isEnabled());
-        assertTrue(review.getImportButton().isEnabled());
-        assertTrue(review.getSwitchButton().isEnabled());
+        assertFalse(review.getImportButton().isEnabled(), "legacy import disabled by default in v0.4.1");
+        assertFalse(review.getSwitchButton().isEnabled(), "legacy switch disabled by default in v0.4.1");
         assertEquals("Lock", review.getLockButton().getText());
         assertTrue(client.calls().stream().anyMatch(c -> c.endsWith("@worktree") && c.startsWith("diff:")));
     }
@@ -183,11 +183,12 @@ class DesignerUiSnapshotTest {
         assertFalse(workspace.getReloadBanner().isVisible());
         assertTrue(workspace.getRescanPill().isVisible());
 
+        // Legacy import & switch modes are disabled by default in v0.4.1
+        int beforeLegacy = client.calls().size();
         workspace.getReviewPanel().importResources();
-        assertTrue(client.calls().contains("agent.promote:" + claude + ":import:false:true"));
         workspace.getReviewPanel().switchDesigner();
-        assertTrue(client.calls().contains("agent.promote:" + claude + ":switch:false:true"));
-        assertEquals(3, reloads.get());
+        assertEquals(beforeLegacy, client.calls().size(), "legacy modes must not call promote");
+        assertEquals(1, reloads.get());
     }
 
     @Test

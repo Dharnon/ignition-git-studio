@@ -31,7 +31,9 @@ class StudioV03Test {
     }
 
     private <T> T call(String action, Map<String, ?> args, Class<T> type) {
-        return GitJson.fromJson(service.dispatch(action, GitJson.toJson(args)), type);
+        var payload = new HashMap<String, Object>(args);
+        payload.putIfAbsent("repoId", "gateway-data");
+        return GitJson.fromJson(service.dispatch(action, GitJson.toJson(payload)), type);
     }
 
     private ActionResponse action(String action, Map<String, ?> args) {
@@ -98,8 +100,11 @@ class StudioV03Test {
             assertEquals(unresolved, Files.readString(repo.resolve("project.json")));
             assertEquals(1, e.listConflicts(repo, "").conflicts().size());
         }
+        // allowInvalidJson bypass is ignored on conflicts.resolve!
+        assertEquals("INVALID_JSON", action("conflicts.resolve", Map.of(
+                "path", "project.json", "strategy", "MANUAL", "content", "", "allowInvalidJson", true)).code());
         assertEquals("0", action("conflicts.resolve", Map.of(
-                "path", "project.json", "strategy", "MANUAL", "content", "", "allowInvalidJson", true)).detail());
+                "path", "project.json", "strategy", "MANUAL", "content", "{\"title\":\"Resolved\"}")).detail());
         assertTrue(e.listConflicts(repo, "").merging());
         connected.set(true);
         assertEquals("WARNING_DESIGNERS_CONNECTED", action("conflicts.complete", Map.of()).code());
@@ -112,7 +117,7 @@ class StudioV03Test {
         assertEquals(List.of(ours, theirs), e.getCommitDetail(repo, "", complete.detail()).commit().parentShas());
         assertEquals("ours\n", Files.readString(repo.resolve("a.txt")));
         assertEquals("theirs\n", Files.readString(repo.resolve("b.txt")));
-        assertEquals("", Files.readString(repo.resolve("project.json")));
+        assertEquals("{\"title\":\"Resolved\"}", Files.readString(repo.resolve("project.json")));
         assertFalse(e.listConflicts(repo, "").merging());
         assertFalse(action("conflicts.abort", Map.of("force", true)).ok());
     }
@@ -121,19 +126,18 @@ class StudioV03Test {
     @MethodSource("io.rungsmith.ignition.gitstudio.gateway.EngineTest#engines")
     void conflictedPromotionKeepsWorktree(GitEngine e) throws Exception {
         init(e);
-        save(e, List.of("project.json"), "base");
+        save(e, List.of("project.json"), "{\"title\":\"Base\"}");
         var claim = call("agent.claim", Map.of("agentName", "qa", "task", "test"), AgentClaimResponse.class);
         var tree = claim.worktree().worktree().path();
-        Files.writeString(Path.of(tree, "project.json"), "agent");
-        assertTrue(action("agent.commit", Map.of("worktreePath", tree, "message", "agent")).ok());
-        save(e, List.of("project.json"), "local");
-        var promotion = action("agent.promote", Map.of("mode", "merge", "worktreePath", tree, "cleanup", true));
-        assertEquals("MERGE_CONFLICT", promotion.code(), promotion.message());
-        assertEquals(List.of("project.json"), promotion.blockedPaths());
+        Files.writeString(Path.of(tree, "project.json"), "{\"title\":\"Agent\"}");
+        assertTrue(action("agent.commit", Map.of("worktreePath", tree, "message", "agent", "markReady", true)).ok());
+        save(e, List.of("project.json"), "{\"title\":\"Local\"}");
+        var approval = action("agent.approve", Map.of("worktreePath", tree));
+        assertEquals("MERGE_CONFLICT", approval.code(), approval.message());
+        assertEquals(List.of("project.json"), approval.blockedPaths());
         assertEquals(0, scans.get());
         assertTrue(Files.isDirectory(Path.of(tree)));
-        assertTrue(action("conflicts.abort", Map.of()).rescanned());
-        assertEquals("local", Files.readString(repo.resolve("project.json")));
+        assertEquals("{\"title\":\"Local\"}", Files.readString(repo.resolve("project.json")));
     }
 
     @ParameterizedTest
@@ -160,11 +164,11 @@ class StudioV03Test {
     @MethodSource("io.rungsmith.ignition.gitstudio.gateway.EngineTest#engines")
     void semanticAndLinks(GitEngine e) throws Exception {
         init(e);
-        save(e, List.of("project.json"), "{\"name\":\"old\"}");
-        Files.writeString(repo.resolve("project.json"), "{\"name\":\"new\"}");
+        save(e, List.of("project.json"), "{\"title\":\"old\"}");
+        Files.writeString(repo.resolve("project.json"), "{\"title\":\"new\"}");
         var diff = call("diff.semantic", Map.of("path", "project.json"), SemanticDiffResponse.class);
         assertEquals("Project Manifest", diff.resourceType());
-        assertEquals("name", diff.changes().get(0).property());
+        assertEquals("title", diff.changes().get(0).property());
         assertEquals("MODIFIED", diff.changes().get(0).kind());
         for (String provider : List.of("github", "gitlab")) {
             String host = provider + ".com";
@@ -186,7 +190,7 @@ class StudioV03Test {
     @MethodSource("io.rungsmith.ignition.gitstudio.gateway.EngineTest#engines")
     void otherProviders(GitEngine e) throws Exception {
         init(e);
-        save(e, List.of("project.json"), "{}");
+        save(e, List.of("project.json"), "{\"title\":\"Demo\"}");
         for (var pair : Map.of(
                 "git@ssh.dev.azure.com:v3/org/project/demo",
                 "https://dev.azure.com/org/project/_git/demo/pullrequestcreate?sourceRef=main&targetRef=release",
@@ -231,7 +235,8 @@ class StudioV03Test {
         Path uninit = Files.createDirectories(repo.resolve("uninit-sub"));
         var uninitGuard = new IgnitionSafetyGuard(null, List::of, () -> false, id -> {});
         var uninitService = new GitStudioService(uninit, e, new CredentialStore(null, repo.resolve("uninit-local")), uninitGuard);
-        var uninitConflicts = GitJson.fromJson(uninitService.dispatch("conflicts.list", "{}"), ConflictListResponse.class);
+        var uninitConflicts = GitJson.fromJson(
+                uninitService.dispatch("conflicts.list", "{\"repoId\":\"gateway-data\"}"), ConflictListResponse.class);
         assertFalse(uninitConflicts.merging());
         assertTrue(uninitConflicts.conflicts().isEmpty());
     }

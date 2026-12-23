@@ -12,16 +12,15 @@ import javax.swing.JPanel;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * Turns Gateway safety codes into explicit Designer-side confirmation.
+ * Turns Gateway safety codes into explicit Designer-side confirmation or non-bypassable notices.
  * <ul>
  *   <li>{@code WARNING_DESIGNERS_CONNECTED}: lists the connected Designers, Force Proceed re-issues the call.</li>
- *   <li>{@code WARNING_SENSITIVE}: lists the blocked sensitive paths, Force Proceed re-issues the call.</li>
- *   <li>{@code PROTECTED_MODE}: informational only &mdash; force is never offered.</li>
- *   <li>{@code RBAC_DENIED}, {@code INVALID_JSON} and {@code ERROR}: informational only.</li>
+ *   <li>All security, validation, policy, concurrency and rollback codes are informational only &mdash; Force is never offered.</li>
  * </ul>
  */
 public final class SafetyDialogHelper {
@@ -29,20 +28,49 @@ public final class SafetyDialogHelper {
     public static final String WARNING_SENSITIVE = "WARNING_SENSITIVE";
     public static final String PROTECTED_MODE = "PROTECTED_MODE";
     public static final String RBAC_DENIED = "RBAC_DENIED";
+    public static final String WORKTREE_OWNERSHIP_DENIED = "WORKTREE_OWNERSHIP_DENIED";
+    public static final String SELF_APPROVAL_DENIED = "SELF_APPROVAL_DENIED";
+    public static final String SECRET_DETECTED = "SECRET_DETECTED";
+    public static final String VALIDATION_FAILED = "VALIDATION_FAILED";
     public static final String INVALID_JSON = "INVALID_JSON";
+    public static final String NOT_APPROVED = "NOT_APPROVED";
+    public static final String PROMOTE_MODE_DISABLED = "PROMOTE_MODE_DISABLED";
+    public static final String STALE_REVISION = "STALE_REVISION";
+    public static final String LEASE_EXPIRED = "LEASE_EXPIRED";
+    public static final String RESOURCE_RESERVED = "RESOURCE_RESERVED";
+    public static final String PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE";
+    public static final String PROMOTE_ROLLED_BACK = "PROMOTE_ROLLED_BACK";
     public static final String ERROR = "ERROR";
+
+    private static final Set<String> NOTICE_CODES = Set.of(
+        PROTECTED_MODE,
+        WARNING_SENSITIVE,
+        RBAC_DENIED,
+        WORKTREE_OWNERSHIP_DENIED,
+        SELF_APPROVAL_DENIED,
+        SECRET_DETECTED,
+        VALIDATION_FAILED,
+        INVALID_JSON,
+        NOT_APPROVED,
+        PROMOTE_MODE_DISABLED,
+        STALE_REVISION,
+        LEASE_EXPIRED,
+        RESOURCE_RESERVED,
+        PAYLOAD_TOO_LARGE,
+        PROMOTE_ROLLED_BACK
+    );
 
     private SafetyDialogHelper() {
     }
 
-    /** True when the response is a warning the user may override with Force Proceed. */
+    /** True only for {@code WARNING_DESIGNERS_CONNECTED}; security, policy and validation failures are never forceable. */
     public static boolean isForceable(ActionResponse r) {
-        return r != null && !r.ok() && (WARNING_DESIGNERS.equals(r.code()) || WARNING_SENSITIVE.equals(r.code()));
+        return r != null && !r.ok() && WARNING_DESIGNERS.equals(r.code());
     }
 
     /**
      * Shows the dialog matching the response code. Returns {@code true} only when the user approved
-     * Force Proceed; always {@code false} for {@code PROTECTED_MODE}, {@code ERROR} and OK responses.
+     * Force Proceed for {@code WARNING_DESIGNERS_CONNECTED}; always {@code false} for every other code.
      */
     public static boolean confirmForce(Component parent, ActionResponse r) {
         if (r == null || r.ok()) {
@@ -53,14 +81,58 @@ public final class SafetyDialogHelper {
             case WARNING_DESIGNERS:
                 return GitDialogs.confirm(parent, "Designers are connected", designersBody(r), "Force Proceed", true);
             case WARNING_SENSITIVE:
-                return GitDialogs.confirm(parent, "Sensitive files detected", sensitiveBody(r), "Force Proceed", true);
+                GitDialogs.notice(parent, "Sensitive files blocked", sensitiveBody(r));
+                return false;
             case RBAC_DENIED:
                 GitDialogs.notice(parent, "Promotion blocked by policy",
-                    header("Your role cannot promote this worktree", detail(r, "Ask a Gateway administrator for promotion access."), true));
+                    header("Your role cannot perform this action", detail(r, "Ask a Gateway administrator for permission."), true));
+                return false;
+            case WORKTREE_OWNERSHIP_DENIED:
+                GitDialogs.notice(parent, "Worktree ownership denied",
+                    header("This worktree belongs to another owner", detail(r, "Only the owning principal or an administrator may modify it."), true));
+                return false;
+            case SELF_APPROVAL_DENIED:
+                GitDialogs.notice(parent, "Self-approval denied",
+                    header("A different reviewer must approve this commit", detail(r, "The worktree owner cannot approve their own commit."), true));
+                return false;
+            case SECRET_DETECTED:
+                GitDialogs.notice(parent, "Secret detected", secretBody(r));
+                return false;
+            case VALIDATION_FAILED:
+                GitDialogs.notice(parent, "Validation failed",
+                    header("Fix validation errors before proceeding", detail(r, "Review the validation report and fix the listed issues."), true));
                 return false;
             case INVALID_JSON:
                 GitDialogs.notice(parent, "Invalid JSON",
                     header("Fix the JSON before saving", detail(r, "Check the syntax in the Result editor."), true));
+                return false;
+            case NOT_APPROVED:
+                GitDialogs.notice(parent, "Approval required",
+                    header("This commit is not approved for promotion", detail(r, "Approve the current commit SHA before merging to live."), true));
+                return false;
+            case PROMOTE_MODE_DISABLED:
+                GitDialogs.notice(parent, "Promote mode disabled",
+                    header("This promotion mode is disabled", detail(r, "Approve the commit and use Apply & Merge to Live instead."), true));
+                return false;
+            case STALE_REVISION:
+                GitDialogs.notice(parent, "Stale revision",
+                    header("The worktree HEAD changed", detail(r, "Refresh the review and re-approve the latest commit before merging."), true));
+                return false;
+            case LEASE_EXPIRED:
+                GitDialogs.notice(parent, "Lease expired",
+                    header("The worktree lease has expired", detail(r, "Renew the lease before continuing."), true));
+                return false;
+            case RESOURCE_RESERVED:
+                GitDialogs.notice(parent, "Resource reserved",
+                    header("One or more resources are reserved", detail(r, "Another active worktree currently reserves these resources."), true));
+                return false;
+            case PAYLOAD_TOO_LARGE:
+                GitDialogs.notice(parent, "Payload too large",
+                    header("Request exceeded the allowed size limit", detail(r, "Split the change into smaller requests."), true));
+                return false;
+            case PROMOTE_ROLLED_BACK:
+                GitDialogs.notice(parent, "Promotion rolled back",
+                    header("Live repository was rolled back", detail(r, "The promotion failed after merging and the live repository was restored to its previous commit."), true));
                 return false;
             case PROTECTED_MODE:
                 GitDialogs.notice(parent, "Protected deployment mode", protectedBody(r));
@@ -72,9 +144,9 @@ public final class SafetyDialogHelper {
     }
 
     /**
-     * Runs {@code call} off the EDT. {@code call.apply(false)} is attempted first; when the Gateway answers with a
-     * forceable warning the user is asked, and on approval {@code call.apply(true)} is issued. The final response
-     * (possibly the original warning when the user declined) is delivered on the EDT to {@code onResult}.
+     * Runs {@code call} off the EDT. {@code call.apply(false)} is attempted first; when the Gateway answers with
+     * {@code WARNING_DESIGNERS_CONNECTED} the user is asked, and on approval {@code call.apply(true)} is issued.
+     * The final response (possibly the original warning when the user declined) is delivered on the EDT to {@code onResult}.
      */
     public static void run(Component parent, Function<Boolean, ActionResponse> call,
                            Consumer<ActionResponse> onResult, Consumer<Throwable> onError) {
@@ -96,8 +168,7 @@ public final class SafetyDialogHelper {
     }
 
     static void showBlock(Component parent, ActionResponse r) {
-        if (r != null && !r.ok() && (PROTECTED_MODE.equals(r.code())
-                || RBAC_DENIED.equals(r.code()) || INVALID_JSON.equals(r.code()))) {
+        if (r != null && !r.ok() && r.code() != null && NOTICE_CODES.contains(r.code())) {
             confirmForce(parent, r);
         }
     }
@@ -162,8 +233,8 @@ public final class SafetyDialogHelper {
         JPanel body = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
         body.add(header(
             blocked.size() + (blocked.size() == 1 ? " sensitive file is" : " sensitive files are") + " blocked",
-            "These paths look like secrets, keystores or Gateway-local state and are excluded by default. "
-                + "Committing them can leak credentials into Git history.", true), BorderLayout.NORTH);
+            "These paths look like secrets, keystores or Gateway-local state and cannot be force-staged or promoted.",
+            true), BorderLayout.NORTH);
         List<String> lines = new java.util.ArrayList<>(blocked.subList(0, Math.min(blocked.size(), 12)));
         if (blocked.size() > 12) {
             lines.add("\u2026 and " + (blocked.size() - 12) + " more");
@@ -172,6 +243,19 @@ public final class SafetyDialogHelper {
             lines.add("(paths unavailable)");
         }
         body.add(listBox(lines), BorderLayout.CENTER);
+        return body;
+    }
+
+    static JPanel secretBody(ActionResponse r) {
+        List<String> blocked = r.blockedPaths() == null ? List.of() : r.blockedPaths();
+        JPanel body = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
+        body.add(header(
+            "Potential secret detected",
+            detail(r, "Remove the secret material before committing, approving, or promoting this worktree."),
+            true), BorderLayout.NORTH);
+        if (!blocked.isEmpty()) {
+            body.add(listBox(blocked.subList(0, Math.min(blocked.size(), 12))), BorderLayout.CENTER);
+        }
         return body;
     }
 

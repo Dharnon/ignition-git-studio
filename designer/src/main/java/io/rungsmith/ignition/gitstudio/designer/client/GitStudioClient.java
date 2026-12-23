@@ -9,6 +9,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictListRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.CommitDetailResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.GraphResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.KnownHostEntry;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.MergePreviewResult;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.OverviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
@@ -16,6 +18,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.SemanticDiffRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 
@@ -145,10 +149,37 @@ public interface GitStudioClient {
         return unsupported();
     }
 
+    /** Validates an agent worktree for JSON/syntax/secret issues ({@code agent.validate}). */
+    default ValidationReport validateWorktree(String repoId, String worktreePath) {
+        return new ValidationReport(false, List.of(
+            new ValidationIssue(worktreePath, "UNSUPPORTED", 0, 0, "Worktree validation is not supported by this client")));
+    }
+
+    /** Previews a 3-way merge of an agent worktree into live ({@code agent.mergePreview}). */
+    default MergePreviewResult mergePreview(String repoId, String worktreePath) {
+        return new MergePreviewResult(false, null, null, null, List.of(), List.of());
+    }
+
+    /** Renews the lease on an agent worktree ({@code agent.renewLease}). */
+    default ActionResponse renewAgentLease(String repoId, String worktreePath) {
+        return unsupported();
+    }
+
+    /** Records human approval bound to {@code expectedSha} ({@code agent.approve}). */
+    default ActionResponse approveAgentWorktree(String repoId, String worktreePath, String expectedSha) {
+        return unsupported();
+    }
+
     /** Promotes an agent worktree to live; {@code mode} is {@code merge}, {@code import} or {@code switch}. */
     default ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, boolean cleanup,
                                                 boolean force) {
         return unsupported();
+    }
+
+    /** Promotes an agent worktree to live bound to an approved commit SHA ({@code agent.promote}). */
+    default ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, String expectedSha,
+                                                boolean cleanup, boolean force) {
+        return promoteAgentWorktree(repoId, worktreePath, mode, cleanup, force);
     }
 
     /** Restores one file from a commit into the live files ({@code commit.restoreFile}). */
@@ -195,6 +226,21 @@ public interface GitStudioClient {
 
     /** Deletes a stored SSH key ({@code ssh.delete}). */
     default ActionResponse deleteSshKey(String id) {
+        return unsupported();
+    }
+
+    /** Lists trusted SSH known_hosts entries ({@code ssh.knownHosts.list}). */
+    default List<KnownHostEntry> listKnownHosts() {
+        return List.of();
+    }
+
+    /** Pins a trusted SSH host key ({@code ssh.knownHosts.add}). */
+    default ActionResponse addKnownHost(String host, String keyType, String keyBase64) {
+        return unsupported();
+    }
+
+    /** Removes a trusted SSH host key ({@code ssh.knownHosts.remove}). */
+    default ActionResponse removeKnownHost(String host) {
         return unsupported();
     }
 

@@ -259,7 +259,68 @@ public final class GitModels {
         long createdEpochSeconds,
         long updatedEpochSeconds,
         String baseBranch,
-        String note
+        String note,
+        String ownerPrincipal,
+        String worktreeId,
+        String baseSha,
+        Long leaseExpiresEpochSeconds,
+        String approvedSha,
+        String approvedBy,
+        Long approvedEpochSeconds,
+        String approvedBaseSha,
+        List<String> reservedResources
+    ) {
+        public AgentWorktreeMeta(
+            String agentName, String task, String status,
+            long createdEpochSeconds, long updatedEpochSeconds,
+            String baseBranch, String note
+        ) {
+            this(agentName, task, status, createdEpochSeconds, updatedEpochSeconds, baseBranch, note,
+                null, null, null, null, null, null, null, null, List.of());
+        }
+    }
+
+    public record ValidationIssue(
+        String path,
+        String rule,
+        int line,
+        int column,
+        String message
+    ) {}
+
+    public record ValidationReport(
+        boolean valid,
+        List<ValidationIssue> issues
+    ) {}
+
+    public record SecretFinding(
+        String path,
+        String rule,
+        int line,
+        String redactedMatch
+    ) {}
+
+    public record MergePreviewResult(
+        boolean clean,
+        String mergeBaseSha,
+        String liveHeadSha,
+        String worktreeHeadSha,
+        List<String> conflictPaths,
+        List<String> siblingOverlaps
+    ) {}
+
+    public record WorktreeFilePage(
+        List<WorktreeFileEntry> files,
+        int offset,
+        int limit,
+        int total,
+        boolean truncated
+    ) {}
+
+    public record KnownHostEntry(
+        String host,
+        String keyType,
+        String fingerprint
     ) {}
 
     public record AgentWorktreeInfo(
@@ -267,8 +328,19 @@ public final class GitModels {
         AgentWorktreeMeta meta,
         int aheadOfBase,
         List<WorktreeResourceInfo> changedResources,
-        boolean hasConflictsWithLive
-    ) {}
+        boolean hasConflictsWithLive,
+        MergePreviewResult mergePreview
+    ) {
+        public AgentWorktreeInfo(
+            WorktreeInfo worktree,
+            AgentWorktreeMeta meta,
+            int aheadOfBase,
+            List<WorktreeResourceInfo> changedResources,
+            boolean hasConflictsWithLive
+        ) {
+            this(worktree, meta, aheadOfBase, changedResources, hasConflictsWithLive, null);
+        }
+    }
 
     public record AgentClaimResponse(
         boolean ok,

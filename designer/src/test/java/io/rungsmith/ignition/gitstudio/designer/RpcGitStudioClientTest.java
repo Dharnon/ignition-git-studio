@@ -344,4 +344,51 @@ class RpcGitStudioClientTest {
         assertEquals("key-1", rpc.payloads.get("remote.add").get("sshKeyId").getAsString());
         assertEquals("gitlab", rpc.payloads.get("remote.add").get("remote").getAsString());
     }
+
+    @Test
+    void v041HardeningActionsUseExactContractsAndRequireRepoId() {
+        FakeRpc rpc = new FakeRpc();
+        RpcGitStudioClient c = new RpcGitStudioClient(() -> rpc);
+        String r = "project:Demo";
+
+        rpc.reply = "{\"valid\":false,\"issues\":[{\"path\":\"a.json\",\"rule\":\"JSON\",\"line\":2,\"column\":3,\"message\":\"bad\"}]}";
+        var report = c.validateWorktree(r, "/wt/a");
+        assertFalse(report.valid());
+        assertEquals(1, report.issues().size());
+        assertEquals("/wt/a", rpc.payloads.get("agent.validate").get("worktreePath").getAsString());
+        assertEquals(r, rpc.payloads.get("agent.validate").get("repoId").getAsString());
+
+        rpc.reply = "{\"clean\":false,\"mergeBaseSha\":\"abc\",\"liveHeadSha\":\"def\",\"worktreeHeadSha\":\"123\",\"conflictPaths\":[\"a.json\"],\"siblingOverlaps\":[\"b.json\"]}";
+        var preview = c.mergePreview(r, "/wt/a");
+        assertFalse(preview.clean());
+        assertEquals(List.of("a.json"), preview.conflictPaths());
+        assertEquals(List.of("b.json"), preview.siblingOverlaps());
+
+        rpc.reply = "{\"ok\":true,\"message\":\"ok\",\"code\":\"OK\"}";
+        assertTrue(c.renewAgentLease(r, "/wt/a").ok());
+        assertTrue(c.approveAgentWorktree(r, "/wt/a", "1234567890").ok());
+        assertEquals("1234567890", rpc.payloads.get("agent.approve").get("expectedSha").getAsString());
+
+        assertTrue(c.promoteAgentWorktree(r, "/wt/a", "merge", "1234567890", true, false).ok());
+        assertEquals("1234567890", rpc.payloads.get("agent.promote").get("expectedSha").getAsString());
+        assertEquals("merge", rpc.payloads.get("agent.promote").get("mode").getAsString());
+        assertTrue(rpc.payloads.get("agent.promote").get("cleanup").getAsBoolean());
+
+        rpc.reply = "[{\"host\":\"github.com\",\"keyType\":\"ssh-ed25519\",\"fingerprint\":\"SHA256:xyz\"}]";
+        var hosts = c.listKnownHosts();
+        assertEquals(1, hosts.size());
+        assertEquals("github.com", hosts.get(0).host());
+
+        rpc.reply = "{\"ok\":true,\"message\":\"ok\",\"code\":\"OK\"}";
+        assertTrue(c.addKnownHost("github.com", "ssh-ed25519", "AAAAB3").ok());
+        assertEquals("AAAAB3", rpc.payloads.get("ssh.knownHosts.add").get("keyBase64").getAsString());
+        assertTrue(c.removeKnownHost("github.com").ok());
+        assertEquals("github.com", rpc.payloads.get("ssh.knownHosts.remove").get("host").getAsString());
+
+        assertEquals(List.of("agent.validate", "agent.mergePreview", "agent.renewLease", "agent.approve",
+            "agent.promote", "ssh.knownHosts.list", "ssh.knownHosts.add", "ssh.knownHosts.remove"), rpc.actions);
+
+        assertThrows(IllegalArgumentException.class, () -> c.validateWorktree("", "/wt/a"));
+        assertThrows(IllegalArgumentException.class, () -> c.approveAgentWorktree(null, "/wt/a", "abc"));
+    }
 }

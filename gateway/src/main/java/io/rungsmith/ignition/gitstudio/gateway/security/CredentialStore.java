@@ -7,13 +7,16 @@ import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 import com.inductiveautomation.ignition.gateway.secrets.Plaintext;
 
 import io.rungsmith.ignition.gitstudio.common.GitJson;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.KnownHostEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.gateway.engine.GitEngine.RemoteAuth;
 
 import javax.crypto.*;
 import javax.crypto.spec.GCMParameterSpec;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.util.*;
+import java.util.regex.Pattern;
 
 public final class CredentialStore {
     public static final String FILE = "git-studio-credentials.json";
@@ -208,13 +211,130 @@ public final class CredentialStore {
         return ssh().getAsJsonObject("remotes").has(repo + ":" + remote);
     }
 
+    private static final Pattern KNOWN_HOST_PATTERN = Pattern.compile("^[A-Za-z0-9.\\-:\\[\\]]+$");
+    private static final Set<String> ALLOWED_KEY_TYPES = Set.of(
+            "ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384",
+            "ecdsa-sha2-nistp521", "ssh-rsa");
+
+    private Path knownHostsFile() {
+        Path hosts = sshFile.resolveSibling("known_hosts").toAbsolutePath();
+        if (Files.isSymbolicLink(hosts) || Files.isSymbolicLink(hosts.getParent()))
+            throw new IllegalStateException("Unsafe known_hosts");
+        return hosts;
+    }
+
+    private static String fingerprint(byte[] keyBytes) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(keyBytes);
+        return "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(digest);
+    }
+
+    private void writeKnownHosts(Path hosts, List<String> lines) throws Exception {
+        Files.createDirectories(hosts.getParent());
+        Path tmp = Files.createTempFile(hosts.getParent(), "known_hosts-", ".tmp");
+        try {
+            String body = lines.isEmpty() ? "" : String.join("\n", lines) + "\n";
+            Files.writeString(tmp, body, UTF_8);
+            try {
+                Files.move(tmp, hosts, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(tmp, hosts, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    public synchronized List<KnownHostEntry> listKnownHosts() throws Exception {
+        Path hosts = knownHostsFile();
+        if (!Files.exists(hosts, LinkOption.NOFOLLOW_LINKS)) return List.of();
+        List<KnownHostEntry> entries = new ArrayList<>();
+        for (String raw : Files.readAllLines(hosts, UTF_8)) {
+            String line = raw.strip();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] parts = line.split("\\s+");
+            if (parts.length < 3) continue;
+            String fp;
+            try {
+                fp = fingerprint(Base64.getDecoder().decode(parts[2]));
+            } catch (IllegalArgumentException ex) {
+                fp = "invalid";
+            }
+            entries.add(new KnownHostEntry(parts[0], parts[1], fp));
+        }
+        return List.copyOf(entries);
+    }
+
+    public synchronized KnownHostEntry addKnownHost(String host, String keyType, String keyBase64)
+            throws Exception {
+        if (host == null || host.isBlank() || !KNOWN_HOST_PATTERN.matcher(host).matches())
+            throw new IllegalArgumentException("Invalid SSH host");
+        if (keyType == null || !ALLOWED_KEY_TYPES.contains(keyType))
+            throw new IllegalArgumentException("Unsupported SSH host key type");
+        if (keyBase64 == null || keyBase64.isBlank()
+                || keyBase64.chars().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c)))
+            throw new IllegalArgumentException("Invalid SSH host key material");
+        byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(keyBase64);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid Base64 SSH host key");
+        }
+        if (decoded.length < 16) throw new IllegalArgumentException("SSH host key is too short");
+        String fp = fingerprint(decoded);
+
+        Path hosts = knownHostsFile();
+        List<String> lines = new ArrayList<>();
+        if (Files.exists(hosts, LinkOption.NOFOLLOW_LINKS)) {
+            for (String raw : Files.readAllLines(hosts, UTF_8)) {
+                String line = raw.strip();
+                if (line.isEmpty()) continue;
+                if (line.startsWith("#")) {
+                    lines.add(raw);
+                    continue;
+                }
+                String[] parts = line.split("\\s+");
+                if (parts.length >= 2 && host.equals(parts[0]) && keyType.equals(parts[1])) {
+                    continue; // Replace existing entry for the same host and key type.
+                }
+                lines.add(raw);
+            }
+        }
+        lines.add(host + " " + keyType + " " + keyBase64);
+        writeKnownHosts(hosts, lines);
+        return new KnownHostEntry(host, keyType, fp);
+    }
+
+    public synchronized boolean removeKnownHost(String host) throws Exception {
+        if (host == null || host.isBlank() || !KNOWN_HOST_PATTERN.matcher(host).matches())
+            throw new IllegalArgumentException("Invalid SSH host");
+        Path hosts = knownHostsFile();
+        if (!Files.exists(hosts, LinkOption.NOFOLLOW_LINKS)) return false;
+        List<String> kept = new ArrayList<>();
+        boolean removed = false;
+        for (String raw : Files.readAllLines(hosts, UTF_8)) {
+            String line = raw.strip();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("#")) {
+                kept.add(raw);
+                continue;
+            }
+            String[] parts = line.split("\\s+");
+            if (parts.length >= 1 && host.equals(parts[0])) {
+                removed = true;
+                continue;
+            }
+            kept.add(raw);
+        }
+        if (removed) writeKnownHosts(hosts, kept);
+        return removed;
+    }
+
     public synchronized RemoteAuth getSshAuth(String repo, String remote) throws Exception {
         var data = ssh();
         var id = data.getAsJsonObject("remotes").get(repo + ":" + remote);
         if (id == null) return null;
         var entry = data.getAsJsonObject("keys").getAsJsonObject(id.getAsString());
-        var hosts = sshFile.resolveSibling("known_hosts").toAbsolutePath();
-        if (Files.isSymbolicLink(hosts)) throw new IllegalStateException("Unsafe known_hosts");
+        var hosts = knownHostsFile();
         return new RemoteAuth(null, null, decrypt(entry.get("privateKey")),
                 entry.has("passphrase") ? decrypt(entry.get("passphrase")) : null, hosts);
     }

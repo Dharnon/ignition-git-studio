@@ -93,6 +93,12 @@ public interface GitEngine {
 
     void abortMerge(Path repoDir) throws Exception;
 
+    void resetHard(Path repoDir, String sha) throws Exception;
+
+    default void createBackupRef(Path repoDir, String refName, String sha) throws Exception {
+        PureJavaWorktreeManager.createBackupRef(repoDir, refName, sha);
+    }
+
     void stage(Path repoDir, List<String> paths) throws Exception;
 
     void unstage(Path repoDir, List<String> paths) throws Exception;

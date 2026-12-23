@@ -321,7 +321,31 @@ class GitStudioV03UiTest {
             assertFalse(review.getApplyButton().isEnabled());
             assertFalse(review.getRemoveButton().isEnabled());
         }
-        assertTrue(other.getApplyButton().isEnabled());
+        assertFalse(other.getApplyButton().isEnabled(), "unapproved codex worktree cannot merge");
+        assertFalse(other.getImportButton().isEnabled(), "legacy import disabled in v0.4.1");
+        assertFalse(other.getSwitchButton().isEnabled(), "legacy switch disabled in v0.4.1");
+    }
+
+    @Test
+    void v041ApprovalGatingAndReviewActionsWork() {
+        var codex = client.codexWorktree();
+        var review = workspace.openReviewDialog(codex);
+        assertFalse(review.getApplyButton().isEnabled(), "unapproved worktree cannot merge");
+        assertTrue(review.getApproveButton().isEnabled());
+        assertTrue(review.getValidateButton().isEnabled());
+        assertTrue(review.getMergePreviewButton().isEnabled());
+        assertFalse(review.getImportButton().isEnabled());
+        assertFalse(review.getSwitchButton().isEnabled());
+
+        review.getValidateButton().doClick();
+        assertTrue(client.calls().contains("agent.validate:" + MockGitStudioClient.CODEX_PATH));
+        assertTrue(review.getFeedbackBanner().isVisible());
+
+        review.getMergePreviewButton().doClick();
+        assertTrue(client.calls().contains("agent.mergePreview:" + MockGitStudioClient.CODEX_PATH));
+
+        review.getApproveButton().doClick();
+        assertTrue(client.calls().contains("agent.approve:" + MockGitStudioClient.CODEX_PATH + ":" + client.h1));
     }
 
     @Test

@@ -25,29 +25,54 @@ import java.lang.reflect.Proxy;
 import java.nio.file.*;
 import java.util.*;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class StudioV04Test {
     @TempDir Path repo;
     private final List<AuditRecord> audits = new ArrayList<>();
     private final IgnitionSafetyGuard guard =
             new IgnitionSafetyGuard(null, List::of, () -> false, id -> {}, audits::add);
-    private final CallerContext caller = new CallerContext("Ada", "host", ApplicationScope.GATEWAY, true);
+    private final CallerContext caller =
+            new CallerContext("Ada", "host", ApplicationScope.GATEWAY, true, Set.of(), null, true);
+    private final CallerContext human =
+            new CallerContext("Reviewer", "host", ApplicationScope.GATEWAY, false, Set.of(), null, true);
     private GitStudioService service;
     private Path tree;
 
     private void init(GitEngine engine) throws Exception {
+        System.setProperty("gitstudio.allowAgentGatewayData", "true");
         engine.initRepo(repo, "main");
-        Files.writeString(repo.resolve("project.json"), "{}");
+        Files.writeString(repo.resolve("project.json"), "{\"title\":\"Demo\"}");
         engine.stage(repo, List.of("project.json"));
         engine.commit(repo, "init", false, null, null);
         service = new GitStudioService(repo, engine, new CredentialStore(null, repo.resolve("local")), guard);
-        var claim = (AgentClaimResponse) service.execute("agent.claim", new JsonObject());
+        var claimArgs = new JsonObject();
+        claimArgs.addProperty("repoId", "gateway-data");
+        claimArgs.addProperty("agentName", "ada");
+        claimArgs.addProperty("task", "test");
+        var claim = (AgentClaimResponse) service.execute("agent.claim", claimArgs, caller);
+        assertTrue(claim.ok(), claim.message());
         tree = Path.of(claim.worktree().worktree().path());
-        assertEquals("system", audits.get(0).getActor());
+        assertEquals("Ada", audits.get(0).getActor());
         audits.clear();
+    }
+
+    @AfterEach
+    void clearProps() {
+        for (String key : List.of(
+                "gitstudio.allowAgentGatewayData",
+                "gitstudio.promoteActors",
+                "gitstudio.blockApiTokenPromote",
+                "gitstudio.allowApiTokenPrivileged",
+                "gitstudio.adminActors",
+                "gitstudio.releaserActors",
+                "gitstudio.reviewerActors")) {
+            System.clearProperty(key);
+        }
     }
 
     private JsonObject args(String path) {
         var json = new JsonObject();
+        json.addProperty("repoId", "gateway-data");
         json.addProperty("worktreePath", tree.toString());
         if (path != null) json.addProperty("path", path);
         return json;
@@ -64,29 +89,31 @@ class StudioV04Test {
         String path = "ignition/script-python/demo/code.py";
         JsonObject file = args(path);
         assertEquals(new WorktreeFileContent(tree.toString(), path, "", false, false, 0),
-                service.execute("agent.readFile", file));
+                service.execute("agent.readFile", file, caller));
         file.addProperty("content", "é\n");
         assertTrue(action("agent.writeFile", file).ok());
         assertEquals(new WorktreeFileContent(tree.toString(), path, "é\n", true, false, 3),
-                service.execute("agent.readFile", file));
+                service.execute("agent.readFile", file, caller));
         assertFalse(Files.exists(repo.resolve(path)));
-        Files.write(tree.resolve("binary"), new byte[]{1, 0, 3});
-        assertEquals(new WorktreeFileContent(tree.toString(), "binary", "", true, true, 3),
-                service.execute("agent.readFile", args("binary")));
+        Files.write(tree.resolve("icon.png"), new byte[]{1, 0, 3});
+        assertEquals(new WorktreeFileContent(tree.toString(), "icon.png", "", true, true, 3),
+                service.execute("agent.readFile", args("icon.png"), caller));
         for (String hidden : List.of(".resources/a", "git-worktrees/file", "known_hosts",
                 "config/secrets/a", "git-studio-ssh-private", "master.key")) {
             Files.createDirectories(tree.resolve(hidden).getParent());
             Files.writeString(tree.resolve(hidden), "hidden");
         }
         Files.createSymbolicLink(tree.resolve("link"), repo.resolve("project.json"));
-        var list = (List<?>) service.execute("agent.listFiles", args(null));
-        assertEquals(List.of("binary", path, "project.json"),
-                list.stream().map(entry -> ((WorktreeFileEntry) entry).path()).toList());
-        assertTrue(((WorktreeFileEntry) list.get(0)).binary());
+        var page = (WorktreeFilePage) service.execute("agent.listFiles", args(null), caller);
+        assertEquals(List.of("icon.png", path, "project.json"),
+                page.files().stream().map(WorktreeFileEntry::path).toList());
+        assertTrue(page.files().get(0).binary());
+        assertFalse(page.truncated());
         JsonObject filtered = args(null);
         filtered.addProperty("prefix", "ignition/");
+        var filteredPage = (WorktreeFilePage) service.execute("agent.listFiles", filtered, caller);
         assertEquals(List.of(new WorktreeFileEntry(path, 3, "Script Library", false)),
-                service.execute("agent.listFiles", filtered));
+                filteredPage.files());
         file.addProperty("content", "");
         assertTrue(action("agent.writeFile", file).ok());
         assertEquals("", Files.readString(tree.resolve(path)));
@@ -112,14 +139,14 @@ class StudioV04Test {
             JsonObject file = args(path);
             file.addProperty("content", "bad");
             for (String action : List.of("agent.writeFile", "agent.deleteFile", "agent.readFile"))
-                assertThrows(IllegalArgumentException.class, () -> service.execute(action, file));
+                assertThrows(IllegalArgumentException.class, () -> service.execute(action, file, caller));
         }
         for (String path : List.of("master.key", "config/secrets/test", "known_hosts", "git-studio-credentials.bin",
                 ".git/config", ".resources/private", "sub/git-worktrees/file")) {
             JsonObject file = args(path);
             file.addProperty("content", "bad");
             file.addProperty("force", true);
-            assertThrows(IllegalArgumentException.class, () -> service.execute("agent.readFile", file));
+            assertThrows(IllegalArgumentException.class, () -> service.execute("agent.readFile", file, caller));
             for (String action : List.of("agent.writeFile", "agent.deleteFile")) {
                 var response = action(action, file);
                 assertEquals("WARNING_SENSITIVE", response.code());
@@ -128,77 +155,72 @@ class StudioV04Test {
         }
         JsonObject live = args("project.json");
         live.addProperty("worktreePath", repo.toString());
-        assertThrows(IllegalArgumentException.class, () -> service.execute("agent.deleteFile", live));
-        assertEquals("{}", Files.readString(repo.resolve("project.json")));
+        assertThrows(IllegalArgumentException.class, () -> service.execute("agent.deleteFile", live, caller));
+        assertEquals("{\"title\":\"Demo\"}", Files.readString(repo.resolve("project.json")));
     }
 
     @Test
     void validatesSyntaxAndUtf8ByteLimitBeforeChangingFiles() throws Exception {
         init(new JGitEmbeddedEngine());
-        var file = args("nested/tags.JSON");
+        var file = args("tags.json");
         for (String bad : List.of(" ", "{", "{key:1}", "null true", "[1,]")) {
             file.addProperty("content", bad);
             var failure = action("agent.writeFile", file);
             assertEquals("INVALID_JSON", failure.code(), bad);
             assertTrue(failure.message().startsWith("Invalid JSON syntax: "));
         }
-        assertFalse(Files.exists(tree.resolve("nested")));
+        assertFalse(Files.exists(tree.resolve("tags.json")));
         assertEquals(AuditStatus.BAD.getRawValue(), audits.get(0).getStatusCode());
-        file.addProperty("allowInvalidJson", true);
+        file.addProperty("allowDraftInvalidJson", true);
         assertTrue(action("agent.writeFile", file).ok());
-        file.addProperty("allowInvalidJson", false);
-        file.addProperty("content", "{\"ok\":true}");
+        file.addProperty("allowDraftInvalidJson", false);
+        file.addProperty("content", "{\"tags\":[]}");
         assertTrue(action("agent.writeFile", file).ok());
-        var text = args("text");
+
+        var text = args("ignition/script-python/demo/code.py");
         String limit = "é".repeat(256 * 1024);
         text.addProperty("content", limit);
         assertTrue(action("agent.writeFile", text).ok());
-        assertEquals(limit, ((WorktreeFileContent) service.execute("agent.readFile", text)).content());
+        assertEquals(limit, ((WorktreeFileContent) service.execute("agent.readFile", text, caller)).content());
         text.addProperty("content", limit + "a");
         assertThrows(IllegalArgumentException.class, () -> action("agent.writeFile", text));
-        assertEquals(limit, Files.readString(tree.resolve("text")));
-        Files.writeString(tree.resolve("text"), limit + "a");
-        assertThrows(IllegalArgumentException.class, () -> service.execute("agent.readFile", text));
+        assertEquals(limit, Files.readString(tree.resolve("ignition/script-python/demo/code.py")));
+        Files.writeString(tree.resolve("ignition/script-python/demo/code.py"), limit + "a");
+        assertThrows(IllegalArgumentException.class, () -> service.execute("agent.readFile", text, caller));
     }
 
     @Test
-    @ResourceLock(Resources.SYSTEM_PROPERTIES)
-    void policyBlocksOnlyConfiguredLiveChangesAndAuditsDenials() throws Exception {
+    void policyBlocksAgentOnAllLiveAndAdminOpsAndAuditsDenials() throws Exception {
         init(new JGitEmbeddedEngine());
-        String actors = "gitstudio.promoteActors", tokens = "gitstudio.blockApiTokenPromote";
-        String previousActors = System.getProperty(actors), previousTokens = System.getProperty(tokens);
-        try {
-            System.setProperty(actors, " bob, DESIGNER ");
-            System.setProperty(tokens, "false");
-            JsonObject json = args(null);
-            json.addProperty("force", true);
-            json.addProperty("checkout", true);
-            json.addProperty("branch", "feature");
-            json.addProperty("content", "secret-data");
-            for (String name : List.of("agent.promote", "branch.merge", "branch.checkout", "branch.create",
-                    "conflicts.complete", "conflicts.abort", "commit.restoreFile", "discard", "remote.pull")) {
-                assertEquals("RBAC_DENIED", action(name, json).code());
-                var record = audits.get(audits.size() - 1);
-                assertEquals(AuditStatus.BAD_SECURITY_CHECKS_FAILED.getRawValue(), record.getStatusCode());
-                assertEquals("RBAC_DENIED", record.getActionValue());
-                assertEquals(name, record.getAction());
-            }
-            json.addProperty("checkout", false);
-            assertTrue(action("branch.create", json).ok());
-            assertNull(guard.checkLiveMutationPolicy("Bob", true, "branch.merge"));
-            System.setProperty(actors, "Ada, DESIGNER");
-            System.setProperty(tokens, "true");
-            assertEquals("RBAC_DENIED", action("agent.promote", json).code());
-            assertNull(guard.checkLiveMutationPolicy("Ada", true, "remote.pull"));
-            new GatewayGitStudioRpc(service).dispatch("agent.promote", GitJson.toJson(json));
+        System.setProperty("gitstudio.promoteActors", " bob, DESIGNER ");
+        JsonObject json = args(null);
+        json.addProperty("force", true);
+        json.addProperty("checkout", true);
+        json.addProperty("branch", "feature");
+        json.addProperty("content", "data");
+        for (String name : List.of("agent.promote", "agent.approve", "branch.merge", "branch.checkout",
+                "branch.create", "conflicts.complete", "conflicts.abort", "commit.restoreFile",
+                "discard", "remote.pull", "worktree.importResource", "ssh.generate", "rescan")) {
+            assertEquals("RBAC_DENIED", action(name, json).code(), name);
             var record = audits.get(audits.size() - 1);
-            assertEquals("designer", record.getActor());
-            assertEquals(ApplicationScope.DESIGNER, record.getOriginatingContext());
-            assertEquals("OK", record.getActionValue());
-        } finally {
-            if (previousActors == null) System.clearProperty(actors); else System.setProperty(actors, previousActors);
-            if (previousTokens == null) System.clearProperty(tokens); else System.setProperty(tokens, previousTokens);
+            assertEquals(AuditStatus.BAD_SECURITY_CHECKS_FAILED.getRawValue(), record.getStatusCode());
+            assertEquals("RBAC_DENIED", record.getActionValue());
+            assertEquals(name, record.getAction());
         }
+        // API tokens stay AGENT even when promoteActors is set unless allowApiTokenPrivileged=true.
+        assertNotNull(guard.checkLiveMutationPolicy("Bob", true, "branch.merge"));
+        assertNull(guard.checkLiveMutationPolicy("Bob", false, "branch.merge"));
+
+        // Verified human Designer session in promoteActors can perform branch.create.
+        var rpc = new GatewayGitStudioRpc(
+                service, () -> TestSessions.designer("DESIGNER", "demo", "127.0.0.1", true), () -> "demo");
+        json.addProperty("checkout", false);
+        var rpcRes = GitJson.fromJson(rpc.dispatch("branch.create", GitJson.toJson(json)), ActionResponse.class);
+        assertTrue(rpcRes.ok(), rpcRes.message());
+        var record = audits.get(audits.size() - 1);
+        assertEquals("DESIGNER", record.getActor());
+        assertEquals(ApplicationScope.DESIGNER, record.getOriginatingContext());
+        assertEquals("OK", record.getActionValue());
     }
 
     @Test
@@ -217,10 +239,11 @@ class StudioV04Test {
                 });
         service = new GitStudioService(repo, engine, new CredentialStore(null, repo.resolve("local")), guard);
         var json = new JsonObject();
+        json.addProperty("repoId", "gateway-data");
         json.addProperty("force", true);
-        assertTrue(action("remote.push", json).ok());
+        assertTrue(((ActionResponse) service.execute("remote.push", json, human)).ok());
         json.addProperty("forceWithLease", true);
-        assertTrue(action("remote.push", json).ok());
+        assertTrue(((ActionResponse) service.execute("remote.push", json, human)).ok());
         assertEquals(List.of(false, true), leases);
     }
 }

@@ -4,10 +4,12 @@ import {
   AgentWorktreeInfo,
   AgentWorktreeStatus,
   DiffResponse,
+  MergePreviewResult,
   PrLinkInfo,
+  ValidationReport,
   WorktreeResourceInfo,
 } from "../types/git";
-import { copyToClipboard, formatRelativeTime, scopeLabel } from "../utils/format";
+import { copyToClipboard, formatRelativeTime, scopeLabel, shortSha } from "../utils/format";
 import { DiffViewer } from "./DiffViewer";
 import {
   IconAlert,
@@ -97,6 +99,16 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
   const [pr, setPr] = useState<PrLinkInfo | null>(null);
   const [prBusy, setPrBusy] = useState(false);
 
+  const [validation, setValidation] = useState<ValidationReport | null>(null);
+  const [preview, setPreview] = useState<MergePreviewResult | null>(null);
+  const [checkBusy, setCheckBusy] = useState<"validate" | "preview" | "approve" | null>(null);
+
+  const approvedSha = meta?.approvedSha || null;
+  const isApprovedAtHead = !!approvedSha && !!wt.headSha && approvedSha === wt.headSha;
+  const isApprovalStale = !!approvedSha && !!wt.headSha && approvedSha !== wt.headSha;
+  const legacyDisabledTip =
+    "Disabled by default in v0.4.1 — approve the commit SHA and merge to live instead";
+
   /* ---------- resources vs live ---------- */
   useEffect(() => {
     let cancelled = false;
@@ -116,6 +128,8 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
     setShowSame(false);
     setMessage("");
     setPr(null);
+    setValidation(null);
+    setPreview(null);
   }, [wt.path]);
 
   // Full comparison when available; the claim/list payload's changed set otherwise.
@@ -183,13 +197,64 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
 
   const designersNote = " If Designers are connected you will be asked to confirm first.";
 
-  const doMerge = () =>
+  const doValidate = async () => {
+    if (busy || checkBusy) return;
+    setCheckBusy("validate");
+    try {
+      const report = await gitApi.validateWorktree(repoId, wt.path);
+      setValidation(report);
+      if (report.valid && report.issues.length === 0) {
+        onToast("success", "Validation passed", "No syntax, JSON, or secret issues found.");
+      } else {
+        onToast("warning", `Validation found ${report.issues.length} issue${report.issues.length === 1 ? "" : "s"}`);
+      }
+    } catch (e) {
+      onToast("error", "Validation failed", errMsg(e));
+    } finally {
+      setCheckBusy(null);
+    }
+  };
+
+  const doPreview = async () => {
+    if (busy || checkBusy) return;
+    setCheckBusy("preview");
+    try {
+      const result = await gitApi.getMergePreview(repoId, wt.path);
+      setPreview(result);
+      if (result.clean && result.conflictPaths.length === 0 && result.siblingOverlaps.length === 0) {
+        onToast("success", "Clean 3-way merge preview", "No conflicts or sibling overlaps.");
+      } else {
+        onToast("warning", "Merge preview reported conflicts or overlaps");
+      }
+    } catch (e) {
+      onToast("error", "Merge preview failed", errMsg(e));
+    } finally {
+      setCheckBusy(null);
+    }
+  };
+
+  const doApprove = async () => {
+    if (busy || checkBusy || !wt.headSha) return;
+    setCheckBusy("approve");
+    try {
+      await onAction(
+        `Approve ${shortSha(wt.headSha)}`,
+        () => gitApi.approveAgentWorktree(repoId, wt.path, wt.headSha),
+        { successTitle: `Approved commit ${shortSha(wt.headSha)}` }
+      );
+    } finally {
+      setCheckBusy(null);
+    }
+  };
+
+  const doMerge = () => {
+    if (!isApprovedAtHead || !approvedSha) return;
     onConfirm({
       title: "Apply & Merge to Live",
       message: (
         <>
-          Merge <span>{branchLabel}</span> into{" "}
-          <span>{currentBranch || "HEAD"}</span> on the live Gateway. Ignition rescans so{" "}
+          Merge approved commit <span className="igs-mono">{shortSha(approvedSha)}</span> on{" "}
+          <span>{branchLabel}</span> into <span>{currentBranch || "HEAD"}</span> on the live Gateway. Ignition rescans so{" "}
           {changedTotal > 0 ? `${changedTotal} changed resource${changedTotal === 1 ? "" : "s"}` : "the changes"} load without a
           restart.{designersNote}
           {info.hasConflictsWithLive && (
@@ -206,11 +271,12 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
       onConfirm: (cleanup) => {
         onAction(
           `Merge ${branchLabel}`,
-          (force) => gitApi.promoteAgentWorktree(repoId, wt.path, "merge", cleanup, force),
+          (force) => gitApi.promoteAgentWorktree(repoId, wt.path, "merge", cleanup, force, approvedSha),
           { successTitle: `Merged ${branchLabel} into ${currentBranch || "HEAD"}`, onSuccess: () => cleanup && onRemoved() }
         );
       },
     });
+  };
 
   const doImportAll = () =>
     onConfirm({
@@ -378,6 +444,42 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
             </span>
           )}
           {meta && <span className="igs-chip-text igs-dim">updated {formatRelativeTime(meta.updatedEpochSeconds)}</span>}
+          {meta?.ownerPrincipal && (
+            <span className="igs-chip-text igs-dim">owner {meta.ownerPrincipal}</span>
+          )}
+          {meta?.leaseExpiresEpochSeconds && meta.leaseExpiresEpochSeconds > 0 && (
+            <span
+              className={`igs-chip-text ${
+                meta.leaseExpiresEpochSeconds * 1000 <= Date.now() ? "igs-amber-text" : "igs-dim"
+              }`}
+            >
+              {meta.leaseExpiresEpochSeconds * 1000 <= Date.now()
+                ? "Lease expired"
+                : `lease expires ${formatRelativeTime(meta.leaseExpiresEpochSeconds)}`}
+            </span>
+          )}
+          {isApprovedAtHead ? (
+            <span
+              className="igs-pill igs-pill-success"
+              style={{ height: 20 }}
+              title={meta?.approvedBy ? `Approved by ${meta.approvedBy}` : undefined}
+            >
+              <IconCheck size={11} /> Approved · <span className="igs-mono">{shortSha(approvedSha)}</span>
+              {meta?.approvedBy ? ` by ${meta.approvedBy}` : ""}
+            </span>
+          ) : isApprovalStale ? (
+            <span
+              className="igs-pill igs-pill-warning"
+              style={{ height: 20 }}
+              title={`Approved at ${shortSha(approvedSha)}, current HEAD is ${shortSha(wt.headSha)} — re-approve before merging`}
+            >
+              <IconAlert size={11} /> Approval stale · {shortSha(approvedSha)}
+            </span>
+          ) : (
+            <span className="igs-pill igs-pill-warning" style={{ height: 20 }}>
+              Needs approval
+            </span>
+          )}
           {info.hasConflictsWithLive && (
             <span className="igs-pill igs-pill-warning" style={{ height: 20 }} title="Some resources also have uncommitted changes on the live Gateway">
               <IconAlert size={11} /> Conflicts with live
@@ -424,20 +526,151 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
           </div>
         )}
 
+        {validation && (
+          <div
+            className={`igs-pr-banner ${validation.valid && validation.issues.length === 0 ? "is-ready" : "is-muted"}`}
+            role="status"
+          >
+            <span className="igs-pr-icon">
+              {validation.valid && validation.issues.length === 0 ? <IconCheck size={14} /> : <IconAlert size={14} />}
+            </span>
+            <div className="igs-pr-body">
+              <div className="igs-pr-title">
+                {validation.valid && validation.issues.length === 0
+                  ? "Validation passed"
+                  : `Validation found ${validation.issues.length} issue${validation.issues.length === 1 ? "" : "s"}`}
+              </div>
+              {validation.issues.length > 0 && (
+                <div className="igs-pr-notes">
+                  {validation.issues.slice(0, 5).map((issue, idx) => (
+                    <div key={`${issue.path}-${issue.line}-${idx}`}>
+                      <span className="igs-mono">{issue.path}</span>
+                      {issue.line > 0 ? `:${issue.line}` : ""} — {issue.message}
+                    </div>
+                  ))}
+                  {validation.issues.length > 5 && <div>+{validation.issues.length - 5} more issues</div>}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="igs-btn igs-btn-ghost igs-btn-icon igs-btn-sm"
+              onClick={() => setValidation(null)}
+              aria-label="Dismiss validation report"
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
+        )}
+
+        {preview && (
+          <div
+            className={`igs-pr-banner ${
+              preview.clean && preview.conflictPaths.length === 0 && preview.siblingOverlaps.length === 0
+                ? "is-ready"
+                : "is-muted"
+            }`}
+            role="status"
+          >
+            <span className="igs-pr-icon">
+              {preview.clean && preview.conflictPaths.length === 0 && preview.siblingOverlaps.length === 0 ? (
+                <IconCheck size={14} />
+              ) : (
+                <IconAlert size={14} />
+              )}
+            </span>
+            <div className="igs-pr-body">
+              <div className="igs-pr-title">
+                {preview.clean && preview.conflictPaths.length === 0 && preview.siblingOverlaps.length === 0
+                  ? "Clean 3-way merge preview"
+                  : "Merge preview detected conflicts or overlaps"}
+                {preview.mergeBaseSha && (
+                  <span className="igs-pr-refs">
+                    base <span className="igs-mono">{shortSha(preview.mergeBaseSha)}</span>
+                  </span>
+                )}
+              </div>
+              {(preview.conflictPaths.length > 0 || preview.siblingOverlaps.length > 0) && (
+                <div className="igs-pr-notes">
+                  {preview.conflictPaths.length > 0 && (
+                    <div>Conflicts: {preview.conflictPaths.join(", ")}</div>
+                  )}
+                  {preview.siblingOverlaps.length > 0 && (
+                    <div>Sibling overlaps: {preview.siblingOverlaps.join(", ")}</div>
+                  )}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="igs-btn igs-btn-ghost igs-btn-icon igs-btn-sm"
+              onClick={() => setPreview(null)}
+              aria-label="Dismiss merge preview"
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
+        )}
+
         <div className="igs-view-head-row igs-review-actions">
           <button
             type="button"
             className="igs-btn igs-btn-primary"
-            disabled={busy || wt.detached || info.aheadOfBase === 0}
+            disabled={busy || wt.detached || info.aheadOfBase === 0 || !isApprovedAtHead}
             onClick={doMerge}
-            title={info.aheadOfBase === 0 ? "No commits ahead of the base branch yet — commit in the worktree first" : "Merge this branch into the live branch"}
+            title={
+              !isApprovedAtHead
+                ? "Approve the current HEAD commit SHA before merging to live"
+                : info.aheadOfBase === 0
+                ? "No commits ahead of the base branch yet — commit in the worktree first"
+                : `Merge approved commit ${shortSha(approvedSha)} into the live branch`
+            }
           >
             <IconGitMerge size={13} /> Apply &amp; Merge to Live
           </button>
-          <button type="button" className="igs-btn" disabled={busy || changedTotal === 0} onClick={doImportAll} title="Copy changed resources into live as uncommitted changes">
+          <button
+            type="button"
+            className="igs-btn"
+            disabled={busy || checkBusy !== null || !wt.headSha || isApprovedAtHead}
+            onClick={doApprove}
+            title={isApprovedAtHead ? "Current HEAD is already approved" : `Approve commit ${shortSha(wt.headSha)} for merge`}
+          >
+            {checkBusy === "approve" ? <IconRefresh size={13} className="igs-spin" /> : <IconCheck size={13} />} Approve Commit
+          </button>
+          <button
+            type="button"
+            className="igs-btn"
+            disabled={busy || checkBusy !== null}
+            onClick={doValidate}
+            title="Run syntax, JSON, and secret validation checks on this worktree"
+          >
+            {checkBusy === "validate" ? <IconRefresh size={13} className="igs-spin" /> : <IconCheck size={13} />} Validate
+          </button>
+          <button
+            type="button"
+            className="igs-btn"
+            disabled={busy || checkBusy !== null}
+            onClick={doPreview}
+            title="Preview a 3-way merge against the live branch"
+          >
+            {checkBusy === "preview" ? <IconRefresh size={13} className="igs-spin" /> : <IconGitMerge size={13} />} Merge Preview
+          </button>
+          <button
+            type="button"
+            className="igs-btn"
+            disabled
+            onClick={doImportAll}
+            title={legacyDisabledTip}
+          >
             <IconImport size={13} /> Import Resources
           </button>
-          <button type="button" className="igs-btn" disabled={busy || wt.detached} onClick={doSwitch} title="Check out this branch on the live Gateway">
+          <button
+            type="button"
+            className="igs-btn"
+            disabled
+            onClick={doSwitch}
+            title={legacyDisabledTip}
+          >
             <IconGitBranch size={13} /> Switch to Branch
           </button>
           <button

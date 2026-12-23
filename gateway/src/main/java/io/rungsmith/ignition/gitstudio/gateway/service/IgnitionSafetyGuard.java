@@ -50,15 +50,10 @@ public final class IgnitionSafetyGuard {
     }
 
     public String checkLiveMutationPolicy(String actor, boolean apiTokenAuth, String action) {
-        if (!POLICY_ACTIONS.contains(action)) return null;
-        if ("agent.promote".equals(action) && apiTokenAuth
-                && Boolean.getBoolean("gitstudio.blockApiTokenPromote"))
-            return "Promotion requires a human session";
-        var actors = Arrays.stream(System.getProperty("gitstudio.promoteActors", "").split(","))
-                .map(String::strip).filter(name -> !name.isEmpty()).toList();
-        if (!actors.isEmpty() && actors.stream().noneMatch(name -> name.equalsIgnoreCase(actor)))
-            return "Actor is not authorized to change the live repository";
-        return null;
+        var caller = new GitStudioService.CallerContext(
+                actor, "", ApplicationScope.GATEWAY, apiTokenAuth, Set.of(), null, true);
+        var decision = AccessPolicy.authorize(caller, action);
+        return decision.allowed() ? null : decision.reason();
     }
 
     public void recordAudit(String actor, String actorHost, int scope, String action, String repoId,

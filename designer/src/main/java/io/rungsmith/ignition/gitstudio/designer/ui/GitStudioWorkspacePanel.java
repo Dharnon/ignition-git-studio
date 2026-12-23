@@ -548,6 +548,11 @@ public final class GitStudioWorkspacePanel extends JPanel implements Themed, Wor
         if (result.reloaded()) {
             reloadBanner.setVisible(false);
             toast(ToastKind.SUCCESS, (what == null ? "Done" : what) + " \u00b7 " + result.message());
+        } else if (result.blockedByUnknownState()) {
+            reloadBanner.setKind(Banner.Kind.WARNING);
+            reloadBanner.setText(result.message());
+            reloadBanner.setVisible(true);
+            toast(ToastKind.WARNING, (what == null ? "Done" : what) + " \u2014 " + result.message());
         } else if (result.unsavedCount() > 0) {
             reloadBanner.setKind(Banner.Kind.WARNING);
             reloadBanner.setText(result.message() + " (" + Fmt.plural(result.unsavedCount(), "unsaved change") + ")");

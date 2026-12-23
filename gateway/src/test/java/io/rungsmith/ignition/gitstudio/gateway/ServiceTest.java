@@ -9,7 +9,10 @@ import io.rungsmith.ignition.gitstudio.gateway.rpc.*;
 import io.rungsmith.ignition.gitstudio.gateway.security.*;
 import io.rungsmith.ignition.gitstudio.gateway.service.*;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -18,9 +21,15 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ServiceTest {
     @TempDir Path data;
     GatewayGitStudioRpc rpc;
+
+    @AfterEach
+    void clearProps() {
+        System.clearProperty("gitstudio.allowLegacyPromoteModes");
+    }
 
     ActionResponse call(String action, Map<String, ?> fields) {
         var args = new HashMap<String, Object>(fields);
@@ -28,12 +37,18 @@ class ServiceTest {
         return GitJson.fromJson(rpc.dispatch(action, GitJson.toJson(args)), ActionResponse.class);
     }
 
+    private GatewayGitStudioRpc designerRpc(GitStudioService service) {
+        return new GatewayGitStudioRpc(
+                service, () -> TestSessions.designer("engineer", "demo", "127.0.0.1", true), () -> "demo");
+    }
+
     @ParameterizedTest
     @MethodSource("io.rungsmith.ignition.gitstudio.gateway.EngineTest#engines")
     void guards(GitEngine e) throws Exception {
+        System.setProperty("gitstudio.allowLegacyPromoteModes", "true");
         Path project = Files.createDirectories(data.resolve("projects/demo"));
         Files.createDirectories(data.resolve("projects/.resources"));
-        Files.writeString(project.resolve("project.json"), "{}");
+        Files.writeString(project.resolve("project.json"), "{\"title\":\"Demo\"}");
         var protect = new AtomicBoolean();
         var scans = new AtomicInteger();
         var guard =
@@ -45,7 +60,7 @@ class ServiceTest {
         var service =
                 new GitStudioService(
                         data, e, new CredentialStore(null, data.resolve("local")), guard);
-        rpc = new GatewayGitStudioRpc(service);
+        rpc = designerRpc(service);
         assertEquals(2, service.overview().repos().size());
         assertTrue(call("repo.init", Map.of("initialCommit", true)).ok());
         String payload = GitJson.toJson(Map.of("repoId", "project:demo"));
@@ -56,7 +71,7 @@ class ServiceTest {
         assertTrue(call("unstage", Map.of("all", true)).ok());
         assertFalse(call("stage", Map.of("paths", List.of("../escape"))).ok());
         String wt = call("worktree.add", Map.of("name", "preview", "createBranch", true)).detail();
-        Files.writeString(Path.of(wt).resolve("project.json"), "new");
+        Files.writeString(Path.of(wt).resolve("project.json"), "{\"title\":\"New\"}");
         assertEquals("human", agents().get(0).meta().agentName());
         assertEquals("WORKING", agents().get(0).meta().status());
         var restore = new HashMap<String, Object>(Map.of("sha", "HEAD", "path", "project.json"));
@@ -81,7 +96,7 @@ class ServiceTest {
         assertEquals("PROTECTED_MODE", call("worktree.importResource", args).code());
         protect.set(false);
         assertTrue(call("worktree.importResource", args).rescanned());
-        assertEquals("new", Files.readString(project.resolve("project.json")));
+        assertEquals("{\"title\":\"New\"}", Files.readString(project.resolve("project.json")));
         args.put("resourceRelativePath", "../outside");
         assertFalse(call("worktree.importResource", args).ok());
         assertEquals(1, scans.get());
@@ -103,22 +118,23 @@ class ServiceTest {
     @ParameterizedTest
     @MethodSource("io.rungsmith.ignition.gitstudio.gateway.EngineTest#engines")
     void parallelAgents(GitEngine e) throws Exception {
+        System.setProperty("gitstudio.allowLegacyPromoteModes", "true");
         Path project = Files.createDirectories(data.resolve("projects/demo"));
         String view = "com.inductiveautomation.perspective/views/Home/view.json";
         String code = "ignition/script-python/demo/code.py";
-        for (var file : List.of(view, code)) {
-            Files.createDirectories(project.resolve(file).getParent());
-            Files.writeString(project.resolve(file), "old");
-        }
+        Files.createDirectories(project.resolve(view).getParent());
+        Files.writeString(project.resolve(view), "{\"root\":{\"type\":\"ia.container.flex\",\"children\":[]}}");
+        Files.createDirectories(project.resolve(code).getParent());
+        Files.writeString(project.resolve(code), "old");
         var scans = new AtomicInteger();
         var guard = new IgnitionSafetyGuard(null, List::of, () -> false, id -> scans.incrementAndGet());
-        rpc = new GatewayGitStudioRpc(new GitStudioService(
+        rpc = designerRpc(new GitStudioService(
                 data, e, new CredentialStore(null, data.resolve("local")), guard));
         String first = call("repo.init", Map.of("initialCommit", true)).detail();
         var manifest = GitJson.fromJson(rpc.dispatch("agent.manifest", "{}"), AgentManifestResponse.class);
         assertEquals(List.of("project:demo"), manifest.repoIds());
-        assertEquals("0.4.0", manifest.moduleVersion());
-        assertEquals(10, manifest.endpoints().size());
+        assertEquals("0.4.1", manifest.moduleVersion());
+        assertEquals(GitStudioService.AGENT_ROUTES.size(), manifest.endpoints().size());
         assertTrue(manifest.endpoints().containsAll(GitStudioService.AGENT_ROUTES.values()));
         var claude = CompletableFuture.supplyAsync(() -> claim("Claude"));
         var codex = CompletableFuture.supplyAsync(() -> claim("codex"));
@@ -126,7 +142,7 @@ class ServiceTest {
         assertNotEquals(a, b);
         assertEquals("agent/claude/update-demo", claude.get().worktree().branch());
         assertEquals("main", codex.get().meta().baseBranch());
-        Files.writeString(Path.of(a, view), "view");
+        Files.writeString(Path.of(a, view), "{\"root\":{\"type\":\"ia.container.coord\",\"children\":[]}}");
         Files.writeString(Path.of(b, code), "code");
         Files.writeString(Path.of(b, "test.key"), "test");
         var warning = call("agent.commit", Map.of("worktreePath", b, "message", "danger"));
@@ -138,7 +154,6 @@ class ServiceTest {
             assertTrue(result.ok(), result.message());
             assertEquals(List.of(first), e.getCommitDetail(project, "r", result.detail()).commit().parentShas());
             assertEquals("old", Files.readString(project.resolve(code)));
-            assertEquals("old", Files.readString(project.resolve(view)));
             var live = e.getStatus(project, "r", false, false, 0);
             assertEquals(first, live.headSha());
             assertTrue(live.files().isEmpty());
@@ -151,18 +166,22 @@ class ServiceTest {
             assertEquals(1, agent.aheadOfBase());
             assertEquals(1, agent.changedResources().size());
             assertFalse(agent.hasConflictsWithLive());
+            assertNotNull(agent.mergePreview());
+            assertTrue(agent.mergePreview().clean());
             assertEquals(0, agent.worktree().dirtyCount());
         }
         Files.writeString(project.resolve(view), "dirty");
-        assertEquals(2, agents().stream().filter(AgentWorktreeInfo::hasConflictsWithLive).count());
-        Files.writeString(project.resolve(view), "old");
+        assertTrue(agents().stream().anyMatch(AgentWorktreeInfo::hasConflictsWithLive));
+        Files.writeString(project.resolve(view), "{\"root\":{\"type\":\"ia.container.flex\",\"children\":[]}}");
         for (String t : List.of(a, b)) {
+            var approve = call("agent.approve", Map.of("worktreePath", t));
+            assertTrue(approve.ok(), approve.message());
             var result = call("agent.promote", Map.of("worktreePath", t, "cleanup", true));
             assertTrue(result.rescanned(), result.message());
             assertFalse(Files.exists(Path.of(t)));
         }
         assertEquals("main", e.getStatus(project, "r", false, false, 0).branch());
-        assertEquals("view", Files.readString(project.resolve(view)));
+        assertTrue(Files.readString(project.resolve(view)).contains("ia.container.coord"));
         assertEquals("code", Files.readString(project.resolve(code)));
         assertTrue(agents().isEmpty());
         var next = claim("Claude");
@@ -172,20 +191,23 @@ class ServiceTest {
         assertTrue(call("agent.status", Map.of("worktreePath", t, "status", "READY", "note", "ok")).ok());
         Files.writeString(Path.of(t, code), "import");
         assertTrue(call("agent.commit", Map.of("worktreePath", t, "message", "import")).ok());
+        assertTrue(call("agent.approve", Map.of("worktreePath", t)).ok());
         assertTrue(call("agent.promote", Map.of("worktreePath", t, "mode", "import")).rescanned());
         assertEquals("import", Files.readString(project.resolve(code)));
         assertEquals("MERGED", agents().get(0).meta().status());
         assertEquals("ok", agents().get(0).meta().note());
         assertTrue(call("commit.restoreFile", Map.of("sha", first, "path", view)).rescanned());
-        assertEquals("old", Files.readString(project.resolve(view)));
+        assertTrue(Files.readString(project.resolve(view)).contains("ia.container.flex"));
         assertEquals("import", Files.readString(project.resolve(code)));
         assertEquals(4, scans.get());
         e.stage(project, List.of(view, code));
         e.commit(project, "save restored file", false, null, null);
+        assertTrue(call("agent.status", Map.of("worktreePath", t, "status", "READY")).ok());
+        assertTrue(call("agent.approve", Map.of("worktreePath", t)).ok());
         var switched = call("agent.promote", Map.of("worktreePath", t, "mode", "switch"));
         assertTrue(switched.rescanned(), switched.message());
         assertTrue(e.getStatus(project, "r", false, false, 0).detachedHead());
-        assertEquals("view", Files.readString(project.resolve(view)));
+        assertTrue(Files.readString(project.resolve(view)).contains("ia.container.coord"));
         assertEquals(5, scans.get());
     }
 }

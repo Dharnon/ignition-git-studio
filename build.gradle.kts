@@ -4,7 +4,7 @@ plugins {
 
 allprojects {
     group = "io.rungsmith.ignition.gitstudio"
-    version = "0.4.0"
+    version = "0.4.1"
 }
 
 subprojects {

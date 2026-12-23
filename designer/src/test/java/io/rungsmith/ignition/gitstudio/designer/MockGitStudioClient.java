@@ -17,6 +17,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.EngineCapabilities;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.FileChange;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.GraphResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.KnownHostEntry;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.MergePreviewResult;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.OverviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RefBadge;
@@ -28,6 +30,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.SemanticDiffRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 import io.rungsmith.ignition.gitstudio.common.ignition.SemanticIgnitionDiff;
@@ -119,6 +123,9 @@ final class MockGitStudioClient implements GitStudioClient {
             "SHA256:7dPq0bWcL2vNf9ZkXr1TgHy5oUe3AsJm8iQnC4lVtBY",
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPq8Rk4xYb2NfLw0JhTz6CmVd1sUeA9oGi7nXrB3tQyH ci@acme-ignition",
             true, NOW - 86400L * 9)));
+    private final List<KnownHostEntry> knownHosts = new CopyOnWriteArrayList<>(List.of(
+        new KnownHostEntry("gitlab.plant.example.com", "ssh-ed25519",
+            "SHA256:tQ8kLp2vN9ZyH3cWfP7aLr8uBd4EoJ5sNtG6hXiYvB")));
     private volatile boolean conflictScenario;
     private volatile boolean merging;
     private final List<ConflictFile> openConflicts = new CopyOnWriteArrayList<>();
@@ -645,13 +652,14 @@ final class MockGitStudioClient implements GitStudioClient {
         return new WorktreeResourceInfo(key, category, display, "PROJECT", path, files, comparison);
     }
 
-    /** claude: READY, 2 modified + 1 new resource, 2 commits ahead. */
+    /** claude: READY, approved @ HEAD, 2 modified + 1 new resource, 2 commits ahead. */
     AgentWorktreeInfo claudeWorktree() {
         return new AgentWorktreeInfo(
             new WorktreeInfo("agent-claude-alarm-banner", CLAUDE_PATH, "agent/claude/alarm-banner-kpi", f3, f3.substring(0, 7),
                 false, false, false, null, false, 0),
             new AgentWorktreeMeta("claude", "Alarm Banner KPI redesign", "READY", NOW - 3 * 3600, NOW - 40 * 60, "main",
-                "Redesigned the alarm banner with live KPI counters; ready for review."),
+                "Redesigned the alarm banner with live KPI counters; ready for review.",
+                "claude-agent", "wt-claude-1", m2, NOW + 7200, f3, "maria.gonzalez", NOW - 300, m2, List.of()),
             2,
             List.of(
                 agentResource("view:Dashboards/Overview", "Perspective View", "Dashboards/Overview", VIEW_OVERVIEW, 2, "MODIFIED"),
@@ -718,7 +726,38 @@ final class MockGitStudioClient implements GitStudioClient {
     }
 
     @Override
+    public ValidationReport validateWorktree(String repoId, String worktreePath) {
+        calls.add("agent.validate:" + worktreePath);
+        return new ValidationReport(true, List.of());
+    }
+
+    @Override
+    public MergePreviewResult mergePreview(String repoId, String worktreePath) {
+        calls.add("agent.mergePreview:" + worktreePath);
+        if (conflictScenario) {
+            return new MergePreviewResult(false, m2, m1, f3, List.of(CONFLICT_VIEW), List.of());
+        }
+        return new MergePreviewResult(true, m2, m1, f3, List.of(), List.of());
+    }
+
+    @Override
+    public ActionResponse renewAgentLease(String repoId, String worktreePath) {
+        return act("agent.renewLease:" + worktreePath);
+    }
+
+    @Override
+    public ActionResponse approveAgentWorktree(String repoId, String worktreePath, String expectedSha) {
+        return act("agent.approve:" + worktreePath + ":" + expectedSha);
+    }
+
+    @Override
     public ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, boolean cleanup, boolean force) {
+        return promoteAgentWorktree(repoId, worktreePath, mode, null, cleanup, force);
+    }
+
+    @Override
+    public ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, String expectedSha,
+                                               boolean cleanup, boolean force) {
         calls.add("agent.promote:" + worktreePath + ":" + mode + ":" + cleanup + ":" + force);
         if (conflictScenario && force) {
             startMergeConflict();
@@ -812,6 +851,27 @@ final class MockGitStudioClient implements GitStudioClient {
     public ActionResponse deleteSshKey(String id) {
         calls.add("ssh.delete:" + id);
         sshKeys.removeIf(k -> k.id().equals(id));
+        return ok(null, false);
+    }
+
+    @Override
+    public List<KnownHostEntry> listKnownHosts() {
+        calls.add("ssh.knownHosts.list");
+        return List.copyOf(knownHosts);
+    }
+
+    @Override
+    public ActionResponse addKnownHost(String host, String keyType, String keyBase64) {
+        calls.add("ssh.knownHosts.add:" + host + ":" + keyType);
+        knownHosts.removeIf(h -> h.host().equals(host));
+        knownHosts.add(new KnownHostEntry(host, keyType, "SHA256:mockFingerprint"));
+        return ok(null, false);
+    }
+
+    @Override
+    public ActionResponse removeKnownHost(String host) {
+        calls.add("ssh.knownHosts.remove:" + host);
+        knownHosts.removeIf(h -> h.host().equals(host));
         return ok(null, false);
     }
 

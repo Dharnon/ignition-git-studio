@@ -489,6 +489,16 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
 
     private void afterResolve(ActionResponse r, String what) {
         SafetyDialogHelper.showBlock(this, r);
+        if (r != null && !r.ok() && r.code() != null) {
+            String code = r.code();
+            if (SafetyDialogHelper.INVALID_JSON.equals(code)
+                    || SafetyDialogHelper.SECRET_DETECTED.equals(code)
+                    || SafetyDialogHelper.VALIDATION_FAILED.equals(code)) {
+                stateBanner.setKind(Banner.Kind.DANGER);
+                stateBanner.setText(code + ": " + (r.message() == null ? "Fix the issue before saving." : r.message()));
+                stateBanner.setVisible(true);
+            }
+        }
         host.reportResult(r, what);
         if (r != null && r.ok()) {
             refresh();

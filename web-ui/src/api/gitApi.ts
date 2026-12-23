@@ -10,6 +10,8 @@ import {
   ConflictStrategy,
   DiffResponse,
   GraphResponse,
+  KnownHostEntry,
+  MergePreviewResult,
   OverviewResponse,
   RemoteInfo,
   StashEntry,
@@ -18,6 +20,7 @@ import {
   SemanticDiffResponse,
   SshKeyInfo,
   StatusResponse,
+  ValidationReport,
   WorktreeInfo,
   WorktreeResourceInfo,
 } from "../types/git";
@@ -163,15 +166,22 @@ async function apiPost<T = ActionResponse>(
   let resp = await doPost(token);
 
   if (resp.status === 403) {
-    // An explicit policy denial cannot be fixed by retrying with a fresh CSRF token.
+    // Explicit policy / ownership / self-approval denials cannot be fixed by retrying with a fresh CSRF token.
     const denial = await resp.clone().json().catch(() => null);
-    if (denial?.code === "RBAC_DENIED") return denial as T;
+    const code = denial && typeof denial.code === "string" ? denial.code : "";
+    if (
+      code === "RBAC_DENIED" ||
+      code === "WORKTREE_OWNERSHIP_DENIED" ||
+      code === "SELF_APPROVAL_DENIED"
+    ) {
+      return denial as T;
+    }
     token = await fetchCsrfToken(true);
     resp = await doPost(token);
   }
 
   if (!resp.ok) {
-    // Allow structured ActionResponse on 4xx if gateway returns JSON ActionResponse
+    // Allow structured ActionResponse on 400, 403, 409, 413 and 500 (e.g. PROMOTE_ROLLED_BACK).
     try {
       const data = await resp.json();
       if (data && typeof data.ok === "boolean" && typeof data.code === "string") {
@@ -180,7 +190,7 @@ async function apiPost<T = ActionResponse>(
       const msg = (data && (data.message || data.error)) || `HTTP ${resp.status}`;
       throw new Error(String(msg));
     } catch (e) {
-      if (e instanceof Error && e.message && !e.message.includes("Unexpected")) {
+      if (e instanceof Error && !(e instanceof SyntaxError) && e.message) {
         throw e;
       }
       throw new Error(`Request failed (HTTP ${resp.status})`);
@@ -533,14 +543,38 @@ export const gitApi = {
       forceSensitive: options?.forceSensitive ?? false,
     }),
 
+  validateWorktree: (repoId: string, worktreePath: string): Promise<ValidationReport> =>
+    apiGet<ValidationReport>("/agent/worktree/validate", { repoId, worktreePath }),
+
+  getMergePreview: (repoId: string, worktreePath: string): Promise<MergePreviewResult> =>
+    apiGet<MergePreviewResult>("/agent/worktree/merge-preview", { repoId, worktreePath }),
+
+  renewAgentLease: (repoId: string, worktreePath: string): Promise<ActionResponse> =>
+    apiPost<ActionResponse>("/agent/worktree/renew-lease", { repoId, worktreePath }),
+
+  approveAgentWorktree: (
+    repoId: string,
+    worktreePath: string,
+    expectedSha: string
+  ): Promise<ActionResponse> =>
+    apiPost<ActionResponse>("/agent/worktree/approve", { repoId, worktreePath, expectedSha }),
+
   promoteAgentWorktree: (
     repoId: string,
     worktreePath: string,
     mode: PromoteMode,
     cleanup = false,
-    force = false
+    force = false,
+    expectedSha?: string
   ): Promise<ActionResponse> =>
-    apiPost<ActionResponse>("/agent/worktree/promote", { repoId, worktreePath, mode, cleanup, force }),
+    apiPost<ActionResponse>("/agent/worktree/promote", {
+      repoId,
+      worktreePath,
+      mode,
+      cleanup,
+      force,
+      expectedSha: expectedSha || undefined,
+    }),
 
   /* ---------- v0.3: merge conflicts ---------- */
 
@@ -577,6 +611,14 @@ export const gitApi = {
     apiPost<SshKeyInfo>("/ssh/import", { label, privateKey, passphrase: passphrase || undefined }),
 
   deleteSshKey: (id: string): Promise<ActionResponse> => apiPost<ActionResponse>("/ssh/delete", { id }),
+
+  getKnownHosts: (): Promise<KnownHostEntry[]> => apiGet<KnownHostEntry[]>("/ssh/known-hosts"),
+
+  addKnownHost: (host: string, keyType: string, keyBase64: string): Promise<ActionResponse> =>
+    apiPost<ActionResponse>("/ssh/known-hosts/add", { host, keyType, keyBase64 }),
+
+  removeKnownHost: (host: string): Promise<ActionResponse> =>
+    apiPost<ActionResponse>("/ssh/known-hosts/remove", { host }),
 
   /* ---------- v0.3: semantic diff & PR links ---------- */
 

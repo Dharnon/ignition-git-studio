@@ -47,27 +47,45 @@ class SafetyDialogHelperTest {
     private static final ActionResponse OK = new ActionResponse(true, "ok", "OK", null, true, List.of(), List.of());
 
     @Test
-    void forceableOnlyForDesignerAndSensitiveWarnings() {
+    void forceableOnlyForDesignerWarnings() {
         assertTrue(SafetyDialogHelper.isForceable(fail("WARNING_DESIGNERS_CONNECTED")));
-        assertTrue(SafetyDialogHelper.isForceable(fail("WARNING_SENSITIVE")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("WARNING_SENSITIVE")));
         assertFalse(SafetyDialogHelper.isForceable(fail("PROTECTED_MODE")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("RBAC_DENIED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("WORKTREE_OWNERSHIP_DENIED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("SELF_APPROVAL_DENIED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("SECRET_DETECTED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("VALIDATION_FAILED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("INVALID_JSON")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("NOT_APPROVED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("PROMOTE_MODE_DISABLED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("STALE_REVISION")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("LEASE_EXPIRED")));
+        assertFalse(SafetyDialogHelper.isForceable(fail("PROMOTE_ROLLED_BACK")));
         assertFalse(SafetyDialogHelper.isForceable(fail("ERROR")));
         assertFalse(SafetyDialogHelper.isForceable(OK));
         assertFalse(SafetyDialogHelper.isForceable(null));
     }
 
     @Test
-    void policyAndJsonBlocksOnlyShowNotices() {
-        for (String code : List.of("RBAC_DENIED", "INVALID_JSON")) {
-            assertFalse(SafetyDialogHelper.isForceable(fail(code)));
+    void securityAndValidationBlocksOnlyShowNotices() {
+        List<String> nonForceable = List.of(
+            "RBAC_DENIED", "WORKTREE_OWNERSHIP_DENIED", "SELF_APPROVAL_DENIED",
+            "SECRET_DETECTED", "VALIDATION_FAILED", "INVALID_JSON", "NOT_APPROVED",
+            "PROMOTE_MODE_DISABLED", "STALE_REVISION", "LEASE_EXPIRED", "PROMOTE_ROLLED_BACK",
+            "WARNING_SENSITIVE"
+        );
+        for (String code : nonForceable) {
+            assertFalse(SafetyDialogHelper.isForceable(fail(code)), code + " must never be forceable");
             List<Boolean> flags = new ArrayList<>();
             SafetyDialogHelper.run(null, force -> {
                 flags.add(force);
                 return fail(code);
             }, result -> assertEquals(code, result.code()), error -> { throw new AssertionError(error); });
-            assertEquals(List.of(false), flags);
+            assertEquals(List.of(false), flags, code + " must never retry with force=true");
         }
-        assertEquals(List.of("Promotion blocked by policy [notice]", "Invalid JSON [notice]"), shown);
+        assertEquals(nonForceable.size(), shown.size());
+        assertTrue(shown.stream().allMatch(s -> s.endsWith("[notice]")), shown.toString());
     }
 
     @Test
@@ -121,12 +139,12 @@ class SafetyDialogHelperTest {
         AtomicReference<ActionResponse> result = new AtomicReference<>();
         SafetyDialogHelper.run(null, force -> {
             forceFlags.add(force);
-            return fail("WARNING_SENSITIVE");
+            return fail("WARNING_DESIGNERS_CONNECTED");
         }, result::set, t -> {
             throw new AssertionError(t);
         });
         assertEquals(List.of(false), forceFlags);
-        assertEquals("WARNING_SENSITIVE", result.get().code());
+        assertEquals("WARNING_DESIGNERS_CONNECTED", result.get().code());
     }
 
     @Test

@@ -16,16 +16,24 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.transport.UploadPack;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.nio.file.*;
 import java.util.*;
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class SshTest {
     @TempDir Path repo;
     private static final String PASSWORD = "test ssh 'password' $!";
     private final String id = "gateway-data";
+
+    @AfterEach
+    void clearProps() {
+        System.clearProperty("gitstudio.allowPrivateRemotes");
+    }
 
     @Test
     void lifecycle() throws Exception {
@@ -41,7 +49,7 @@ class SshTest {
         assertTrue(info.hasPassphrase());
         assertTrue(info.fingerprint().startsWith("SHA256:"));
         engine.initRepo(repo, "main");
-        var fields = new HashMap<>(Map.of("url", "git@github.com:org/demo.git", "sshKeyId", "missing"));
+        var fields = new HashMap<>(Map.of("repoId", id, "url", "git@github.com:org/demo.git", "sshKeyId", "missing"));
         assertFalse(GitJson.fromJson(service.dispatch("remote.add", GitJson.toJson(fields)), ActionResponse.class).ok());
         assertTrue(engine.listRemotes(repo).isEmpty());
         fields.put("sshKeyId", info.id());
@@ -80,21 +88,24 @@ class SshTest {
 
     @ParameterizedTest
     @MethodSource("io.rungsmith.ignition.gitstudio.gateway.EngineTest#engines")
-    void fetchWithManagedIdentity(GitEngine engine) throws Exception {
+    void fetchWithManagedIdentityAndStrictKnownHosts(GitEngine engine) throws Exception {
+        System.setProperty("gitstudio.allowPrivateRemotes", "true");
         var store = new CredentialStore(null, repo.resolve("module local"));
         var info = store.generateSshKey("deploy", PASSWORD);
         store.setRemoteSshKey(id, "origin", info.id());
         var auth = store.getSshAuth(id, "origin");
         Path source = repo.resolve("source"), client = repo.resolve("client");
         engine.initRepo(source, "main");
-        Files.writeString(source.resolve("project.json"), "{}");
+        Files.writeString(source.resolve("project.json"), "{\"title\":\"Demo\"}");
         engine.stage(source, List.of("project.json"));
         String sha = engine.commit(source, "init", false, null, null);
         engine.initRepo(client, "main");
+        var keyProvider = new SimpleGeneratorHostKeyProvider();
+        var serverKey = keyProvider.loadKeys(null).iterator().next();
         try (var server = SshServer.setUpDefaultServer()) {
             server.setHost("127.0.0.1");
             server.setPort(0);
-            server.setKeyPairProvider(new SimpleGeneratorHostKeyProvider());
+            server.setKeyPairProvider(keyProvider);
             server.setPublickeyAuthenticator((user, key, session) -> user.equals("git")
                     && info.publicKey().equals(PublicKeyEntry.toString(key) + " deploy"));
             server.setCommandFactory((channel, command) -> new AbstractCommandSupport(command, null) {
@@ -111,13 +122,27 @@ class SshTest {
             server.start();
             engine.addRemote(client, "origin", "ssh://git@127.0.0.1:" + server.getPort() + "/test.git");
             var service = new GitStudioService(client, engine, store, new IgnitionSafetyGuard(null));
-            var fetch = GitJson.fromJson(service.dispatch("remote.fetch", "{}"), ActionResponse.class);
+
+            // StrictHostKeyChecking=yes must reject unpinned host!
+            var unpinned = GitJson.fromJson(
+                    service.dispatch("remote.fetch", GitJson.toJson(Map.of("repoId", id))), ActionResponse.class);
+            assertFalse(unpinned.ok(), "Unpinned SSH host must be rejected");
+
+            // Pin host key via CredentialStore
+            String[] parts = PublicKeyEntry.toString(serverKey.getPublic()).split("\\s+");
+            String hostSpec = "[127.0.0.1]:" + server.getPort();
+            var entry = store.addKnownHost(hostSpec, parts[0], parts[1]);
+            assertEquals(hostSpec, entry.host());
+            assertTrue(entry.fingerprint().startsWith("SHA256:"));
+
+            var fetch = GitJson.fromJson(
+                    service.dispatch("remote.fetch", GitJson.toJson(Map.of("repoId", id))), ActionResponse.class);
             assertTrue(fetch.ok(), fetch.message());
-            String hosts = Files.readString(auth.knownHostsPath());
-            assertTrue(hosts.contains("127.0.0.1"));
             assertEquals("Fetched", engine.fetch(client, "origin", auth));
+
+            // Mutate pinned host key -> must fail!
             var other = new SimpleGeneratorHostKeyProvider().loadKeys(null).iterator().next();
-            String changed = hosts.split(" ")[0] + " " + PublicKeyEntry.toString(other.getPublic()) + "\n";
+            String changed = hostSpec + " " + PublicKeyEntry.toString(other.getPublic()) + "\n";
             Files.writeString(auth.knownHostsPath(), changed);
             assertThrows(Exception.class, () -> engine.fetch(client, "origin", auth));
             assertEquals(changed, Files.readString(auth.knownHostsPath()));

@@ -20,6 +20,8 @@ import type {
   GraphEdge,
   GraphResponse,
   GraphRow,
+  KnownHostEntry,
+  MergePreviewResult,
   OverviewResponse,
   PrLinkInfo,
   RefBadge,
@@ -32,6 +34,7 @@ import type {
   SshKeyInfo,
   StashEntry,
   StatusResponse,
+  ValidationReport,
   WorktreeInfo,
   WorktreeResourceInfo,
 } from "../types/git";
@@ -865,6 +868,14 @@ interface MockAgentMeta {
   updated: number;
   baseBranch: string | null;
   note: string | null;
+  ownerPrincipal?: string | null;
+  worktreeId?: string | null;
+  baseSha?: string | null;
+  leaseExpiresEpochSeconds?: number | null;
+  approvedSha?: string | null;
+  approvedBy?: string | null;
+  approvedEpochSeconds?: number | null;
+  approvedBaseSha?: string | null;
 }
 
 interface MockStash {
@@ -1228,6 +1239,7 @@ interface MockWorld {
   repos: MockRepo[];
   designers: DesignerSessionInfo[];
   sshKeys: SshKeyInfo[];
+  knownHosts: KnownHostEntry[];
 }
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1262,8 +1274,12 @@ const SSH_KEYS: SshKeyInfo[] = [
   mockSshKey("key-github-ci", "GitHub CI Key", "ed25519", false, NOW - 9 * D),
 ];
 
+const KNOWN_HOSTS: KnownHostEntry[] = [
+  { host: "gitlab.plant.example.com", keyType: "ssh-ed25519", fingerprint: "SHA256:tQ8kLp2vN9ZyH3cWfP7aLr8uBd4EoJ5sNtG6hXiYvB" },
+];
+
 function createWorld(): MockWorld {
-  return { repos: [createGatewayRepo(), createUninitRepo()], designers: clone(DESIGNERS), sshKeys: clone(SSH_KEYS) };
+  return { repos: [createGatewayRepo(), createUninitRepo()], designers: clone(DESIGNERS), sshKeys: clone(SSH_KEYS), knownHosts: clone(KNOWN_HOSTS) };
 }
 
 let world: MockWorld = createWorld();
@@ -1443,6 +1459,14 @@ function agentInfo(r: MockRepo, w: MockWorktree): AgentWorktreeInfo {
           updatedEpochSeconds: w.agent.updated,
           baseBranch: w.agent.baseBranch,
           note: w.agent.note,
+          ownerPrincipal: w.agent.ownerPrincipal ?? `${w.agent.agentName}-agent`,
+          worktreeId: w.agent.worktreeId ?? `wt-${w.name}`,
+          baseSha: w.agent.baseSha ?? null,
+          leaseExpiresEpochSeconds: w.agent.leaseExpiresEpochSeconds ?? NOW + 7200,
+          approvedSha: w.agent.approvedSha ?? null,
+          approvedBy: w.agent.approvedBy ?? null,
+          approvedEpochSeconds: w.agent.approvedEpochSeconds ?? null,
+          approvedBaseSha: w.agent.approvedBaseSha ?? null,
         }
       : null,
     aheadOfBase: ahead,
@@ -2132,6 +2156,7 @@ function handleGet(path: string, q: Params): unknown {
   }
 
   if (path === "/ssh/keys") return world.sshKeys;
+  if (path === "/ssh/known-hosts") return world.knownHosts;
 
   const r = repoOf(q.repoId);
 
@@ -2152,6 +2177,27 @@ function handleGet(path: string, q: Params): unknown {
   }
 
   if (path === "/agent/worktrees") return r.worktrees.map((w) => agentInfo(r, w));
+
+  if (path === "/agent/worktree/validate") {
+    const report: ValidationReport = { valid: true, issues: [] };
+    return report;
+  }
+
+  if (path === "/agent/worktree/merge-preview") {
+    const wt = r.worktrees.find((w) => w.path === q.worktreePath);
+    if (!wt) throw new Error("Worktree not found");
+    const src = wt.branch ? r.branches[wt.branch] : wt.headSha;
+    const tw = threeWay(r, src, wt.branch || wt.name);
+    const preview: MergePreviewResult = {
+      clean: tw.conflicts.length === 0,
+      mergeBaseSha: mergeBase(r, headSha(r), src),
+      liveHeadSha: headSha(r),
+      worktreeHeadSha: src,
+      conflictPaths: tw.conflicts.map((c) => c.path),
+      siblingOverlaps: [],
+    };
+    return preview;
+  }
 
   if (path === "/status") {
     const hide = String(q.hideMetadata) === "true";
@@ -2311,6 +2357,20 @@ function handleSshPost(path: string, b: Record<string, unknown>): SshKeyInfo | A
   const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string) : "");
   const label = str("label").trim();
   const now = Math.floor(Date.now() / 1000);
+  if (path === "/ssh/known-hosts/add") {
+    const host = str("host").trim();
+    const keyType = str("keyType").trim() || "ssh-ed25519";
+    const keyBase64 = str("keyBase64").trim();
+    if (!host || !keyBase64) return fail("Host and base64 public key are required");
+    world.knownHosts = world.knownHosts.filter((h) => h.host !== host);
+    world.knownHosts.push({ host, keyType, fingerprint: `SHA256:${fakeB64(`kh-${host}`, 43)}` });
+    return ok(`Trusted SSH host '${host}'`);
+  }
+  if (path === "/ssh/known-hosts/remove") {
+    const host = str("host").trim();
+    world.knownHosts = world.knownHosts.filter((h) => h.host !== host);
+    return ok(`Removed trusted SSH host '${host}'`);
+  }
   if (path === "/ssh/delete") {
     const key = world.sshKeys.find((k) => k.id === str("id"));
     if (!key) return fail("SSH key not found");
@@ -2775,12 +2835,46 @@ function handlePost(path: string, b: Record<string, unknown>): ActionResponse | 
       return ok(`[${wt.branch} ${c.sha.slice(0, 7)}] ${subject}`, { detail: b.markReady === true ? "Worktree marked READY for review" : null });
     }
 
+    case "/agent/worktree/renew-lease": {
+      const wt = r.worktrees.find((w) => w.path === str("worktreePath"));
+      if (!wt) return fail("Worktree not found");
+      if (wt.agent) wt.agent.leaseExpiresEpochSeconds = Math.floor(Date.now() / 1000) + 7200;
+      return ok(`Lease renewed for '${wt.name}'`);
+    }
+
+    case "/agent/worktree/approve": {
+      const wt = r.worktrees.find((w) => w.path === str("worktreePath"));
+      if (!wt) return fail("Worktree not found");
+      const expected = str("expectedSha").trim();
+      const head = wt.branch ? r.branches[wt.branch] : wt.headSha;
+      if (expected && expected !== head) {
+        return { ok: false, message: "Worktree HEAD changed since review", code: "STALE_REVISION", detail: null, rescanned: false, activeDesigners: null, blockedPaths: null };
+      }
+      if (wt.agent) {
+        wt.agent.approvedSha = head;
+        wt.agent.approvedBy = "admin";
+        wt.agent.approvedEpochSeconds = Math.floor(Date.now() / 1000);
+        wt.agent.approvedBaseSha = headSha(r);
+      }
+      return ok(`Approved commit ${head.slice(0, 7)}`);
+    }
+
     case "/agent/worktree/promote": {
       const wt = r.worktrees.find((w) => w.path === str("worktreePath"));
       if (!wt) return fail("Worktree not found");
       const mode = str("mode");
       const cleanup = b.cleanup === true;
+      const expectedSha = str("expectedSha").trim();
       const label = wt.agent?.task || wt.name;
+      if (mode === "merge") {
+        const head = wt.branch ? r.branches[wt.branch] : wt.headSha;
+        if (!wt.agent?.approvedSha) {
+          return { ok: false, message: "Approve this commit before merging to live", code: "NOT_APPROVED", detail: null, rescanned: false, activeDesigners: null, blockedPaths: null };
+        }
+        if ((expectedSha && expectedSha !== head) || wt.agent.approvedSha !== head) {
+          return { ok: false, message: "Approval does not match current HEAD", code: "STALE_REVISION", detail: null, rescanned: false, activeDesigners: null, blockedPaths: null };
+        }
+      }
       const g = designerGuard(force, `Promoting '${label}' (${mode})`);
       if (g) return g;
       const release = () => {

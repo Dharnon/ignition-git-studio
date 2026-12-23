@@ -1,5 +1,5 @@
 [versions]
-ignition = "8.3.6"
+ignition = "8.3.11"
 java = "17"
 modl = "0.5.0"
 jgit = "7.1.0.202411261347-r"

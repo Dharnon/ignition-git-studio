@@ -1,66 +1,77 @@
-# Ignition Git Studio (v0.4.0)
+# Ignition Git Studio (v0.4.1)
 
 **VS Code / T3 Code–style Git workbench for Ignition 8.3** — built for **both human engineers in the Designer** and **parallel AI coding agents** (Claude, Codex, Gemini, Rungsmith, T3 Code) using isolated Git Worktrees.
 
-Runs cleanly inside **Ignition 8.3.0+** (verified end-to-end on real **Ignition 8.3.6 Docker** with **zero `git` CLI installed** and on the **real graphical Ignition 8.3.6 Designer**). Free and Maker Edition compatible (`io.rungsmith.ignition.gitstudio`).
+Recommended runtime: **Ignition 8.3.11+** (SDK bumped to `8.3.11` to align with the CVE-2026-114938 / Java4Shell remediation; `requiredIgnitionVersion` remains `8.3.0` for lab testing, and Gateways older than `8.3.11` log a startup warning). Free and Maker Edition compatible (`io.rungsmith.ignition.gitstudio`).
 
 ---
 
-## Highlights in v0.4.0
+## Security & Hardening in v0.4.1
 
-- **Remote Worktree File Editing (No Docker Bind-Mounts Required)**
-  - New REST routes (`GET /agent/worktree/files`, `GET/POST /agent/worktree/file`, `POST /agent/worktree/delete-file`), **14 MCP tools**, and updated CLI subcommands (`files`, `read-file`, `write-file`, `delete-file`) let remote agents inspect and edit linked worktrees entirely over HTTP with sensitive/reserved path blocks and a 512 KiB per-file cap.
-- **Hierarchical Tags / UDTs Semantic Diff & JSON Validation**
-  - `SemanticIgnitionDiff` now indexes `tags[]` hierarchically by `name` across folders and UDT instances alongside Perspective `view.json`, manifests, and 8.3 JSON config.
-  - Client- and server-side strict JSON syntax validation blocks malformed writes and manual conflict resolutions with `INVALID_JSON` (inline error bar with line/column in WebUI and Designer; no Force override).
-- **Enterprise Audit & RBAC Controls**
-  - Logs Git Studio operations to Ignition's `AuditProfile` (`AuditRecordBuilder` / `AuditStatus`).
-  - Configurable promotion/live-mutation RBAC policy via JVM properties (`-Dgitstudio.promoteActors`, `-Dgitstudio.blockApiTokenPromote`), returning HTTP `403 RBAC_DENIED` with no Force bypass.
-  - Cleanly separates `forceWithLease` (explicit remote push option) from safety-modal `force`.
-- **Designer Pop-Out Live Sync**
-  - Popped-out `AgentWorktreeReviewPanel` windows stay synchronized after `Apply & Merge to Live`, refreshes, and Gateway push notifications while preserving the selected resource and draft note/message.
-- **UX/UI Overhaul (`product-design-rules`)**
-  - Sentence-case typography, flat borderless pills/badges/secondary buttons, restrained `#21272a` / `#308cda` Ignition 8.3.6 dark palette, custom flat `<Select />` component replacing all native `<select>` elements, Phosphor icons with zero decorative Unicode glyphs, minimal scrollbars (6 px WebUI, 7 px Designer), and spike-free continuous SVG commit graph rails with row-matched merge halos.
+- **Deny-by-Default Authorization Matrix (`AccessPolicy`):**
+  - Every REST and RPC action is mapped to explicit roles (`AGENT`, `REVIEWER`, `RELEASER`, `ADMIN`); unknown/unmapped actions fail closed (`403 RBAC_DENIED`).
+  - API-token callers (`X-Ignition-API-Token`, or `Authorization` without a `WebUiSession`) are confined strictly to `AGENT` by default and cannot promote, approve, merge, checkout, edit SSH keys/hosts, or access `gateway-data` (`-Dgitstudio.allowAgentGatewayData=true` opts in).
+- **Verified Designer RPC Identity (`GatewayGitStudioRpc`):**
+  - Replaced the hardcoded `"designer"` actor with real `RpcDelegate.session()` / `RpcDelegate.projectName()` extraction (`SESSION_USERNAME` / `AuthenticatedUser`, `User.getRoles()`, `SESSION_REMOTE_ADDR`). Null, invalid, non-Designer, or blank-user sessions fail closed with security audit records.
+- **Worktree Isolation, Explicit `repoId`, Ownership & Leases:**
+  - `repoId` is required on every repo-scoped REST, RPC, MCP, and CLI call (no silent fallback to `gateway-data`).
+  - Each claimed worktree records `ownerPrincipal`, `worktreeId`, `baseSha`, `leaseExpiresEpochSeconds`, and optional `reservedResources`. Agents can only list/read/edit/validate/commit/diff worktrees they own (`403 WORKTREE_OWNERSHIP_DENIED`), expired leases block mutations (`409 LEASE_EXPIRED`), and `expectedHeadSha` enforces optimistic concurrency (`409 STALE_REVISION`).
+- **SHA-Bound Approval & Transactional Promotion with Rollback:**
+  - `POST /api/agent/worktree/approve` (`REVIEWER`/`ADMIN`) binds approval to the exact clean, `READY`, validated, secret-free, conflict-free `headSha` (edits/commits/`WORKING`/`ABANDONED` invalidate approval immediately).
+  - `POST /api/agent/worktree/promote` (`RELEASER`/`ADMIN`, `mode=merge` only by default) re-validates and re-scans at promote time, requires `approvedSha == headSha`, writes a pre-promotion backup ref under `refs/git-studio/backups/*`, merges the immutable `approvedSha` (not a mutable branch name), and runs compensating `resetHard` + rescan rollback on failure (`500 PROMOTE_ROLLED_BACK`).
+  - Legacy `import`/`switch` promote modes and `worktree.importResource` are disabled by default (`400 PROMOTE_MODE_DISABLED` unless `-Dgitstudio.allowLegacyPromoteModes=true`).
+- **Strict Ignition Resource Validation & Secret Content Scanning:**
+  - `IgnitionResourceValidator` validates strict JSON syntax, `resource.json` (including sibling files), `project.json`, Perspective `view.json` / `page-config/config.json`, `tags.json` / UDT `typeId`, and Named Query directories; agent writes are restricted to an Ignition resource path allowlist.
+  - `SecretContentScanner` scans writes, staging, commits, manual conflict resolutions, approvals, and promotions for private keys, tokens, JWTs, URL credentials, and hardcoded secrets (returning redacted previews only; no bypass).
+  - Draft incomplete JSON edits are only optional on `WORKING` worktrees via `allowDraftInvalidJson` (removed from MCP/CLI and rejected on `conflicts.resolve`, `agent.commit`, `agent.approve`, and `agent.promote`).
+- **Fail-Closed Designer Reload, 3-Way Merge Preview, Network/SSH & Scale Controls:**
+  - `DesignerProjectReloader` treats null/error/negative unsaved counts as `UNKNOWN` and blocks reload fail-closed, re-checking on the Swing EDT immediately before `updateProject()`.
+  - Off-live JGit in-core 3-way merge preview (`GET /api/agent/worktree/merge-preview`) detects real conflicts and active sibling resource overlaps without touching the live tree.
+  - SSH enforces `StrictHostKeyChecking=yes` with `ADMIN`-managed `known_hosts` (`/api/ssh/known-hosts*`). Remote URLs block `git://`, `ext::`, `file://`, plain `http://`, loopback, link-local, metadata, and RFC1918/ULA addresses by default.
+  - Bounded request bodies (`768 KiB` for write/resolve/import, `64 KiB` default → HTTP `413`), per-repo `ReentrantReadWriteLock`, and paginated `WorktreeFiles.list` (`offset`, `limit`, max 5000 walked entries, extension-based binary hint without reading file contents).
+- **License & CI:**
+  - Complete official Apache License 2.0 (`LICENSE`), `NOTICE`, `THIRD-PARTY-LICENSES.md`, and `docs/ci.workflow.yml` (move to `.github/workflows/ci.yml` when pushing with GitHub `workflow` scope or SSH).
 
-### Core Capabilities (v0.1–v0.3)
+### Core Capabilities (v0.1–v0.4)
 
-- **VS Code Left Sidebar & Responsive Designer Workbench (`DOCK_SIDE_WEST`):** compact sidebar below `760px`, full 3-pane workbench at `760px+` or popped out via **Expand**, bottom **StatusBar quick-switcher**, and automatic `IgnitionDesigner.updateProject()` reload when clean.
-- **Visual Merge Conflict Resolver:** 3-pane **Ours** / **Theirs** / editable **Result** with live JSON validation, marker highlighting, **Accept Ours**, **Accept Theirs**, **Save Manual**, **Complete Merge**, and **Abort Merge**.
-- **SSH Authentication (Ed25519):** generate or import keys encrypted via `SystemEncryptionService`, working on both **JGit 7.1** (Apache SSHD) and **Native Git CLI**.
-- **Push & PR Compare Links:** one-click compare/PR/MR URLs for **GitHub**, **GitLab**, **Bitbucket**, **Azure DevOps**, and **Gitea**.
-- **First-Class Pure-Java Worktrees & Safety Guards:** linked `gitrepository-layout(5)` worktrees compatible with native `git worktree`, sensitive-file staging guards, connected-Designer confirmation, protected deployment modes, and live Gateway `requestScan()`.
+- **VS Code Left Sidebar & Responsive Designer Workbench (`DOCK_SIDE_WEST`):** compact sidebar below `760px`, full 3-pane workbench at `760px+` or popped out via **Expand**, bottom **StatusBar quick-switcher**, live pop-out review sync, and fail-closed `IgnitionDesigner.updateProject()` reload.
+- **Visual Merge Conflict Resolver:** 3-pane **Ours** / **Theirs** / editable **Result** with live JSON validation, secret scanning, marker highlighting, **Accept Ours**, **Accept Theirs**, **Save Manual**, **Complete Merge**, and **Abort Merge**.
+- **Hierarchical Tags / UDTs & Perspective Semantic Diff:** structured diffs for Perspective views, `tags.json`/UDTs, manifests, and 8.3 JSON config.
+- **SSH Authentication (Ed25519) & Trusted Hosts (`known_hosts`):** encrypted key storage via `SystemEncryptionService`, compatible with both **JGit 7.1** (Apache SSHD) and **Native Git CLI**.
+- **Push & PR Compare Links:** compare/PR/MR URLs for **GitHub**, **GitLab**, **Bitbucket**, **Azure DevOps**, and **Gitea** with `forceWithLease` separated from safety `force`.
 
 ---
 
-## AI Agent Integration (Skill + REST + MCP Server v0.4.0)
+## AI Agent Integration (Skill + REST + MCP Server v0.4.1)
 
-Ignition 8.3's `PermissionType.READ` / `PermissionType.WRITE` supports **API Tokens** out of the box via header `X-Ignition-API-Token`.
+Ignition 8.3's `PermissionType.READ` / `PermissionType.WRITE` supports **API Tokens** via header `X-Ignition-API-Token`.
 
 ### Reusable Agent Skill (`ignition-git-studio`)
 
-Point Claude Code, Codex, Gemini/Antigravity, or any shell-capable agent to [`.agents/skills/ignition-git-studio/SKILL.md`](./.agents/skills/ignition-git-studio/SKILL.md). It supports remote worktree editing with MCP tools or the bundled zero-dependency CLI helper [`.agents/skills/ignition-git-studio/scripts/git-studio-cli.mjs`](./.agents/skills/ignition-git-studio/scripts/git-studio-cli.mjs) (optional `IGNITION_WORKTREES_HOST_DIR` mapping for Docker bind-mounts).
+Point Claude Code, Codex, Gemini/Antigravity, or any shell-capable agent to [`.agents/skills/ignition-git-studio/SKILL.md`](./.agents/skills/ignition-git-studio/SKILL.md). The bundled zero-dependency CLI helper is [`.agents/skills/ignition-git-studio/scripts/git-studio-cli.mjs`](./.agents/skills/ignition-git-studio/scripts/git-studio-cli.mjs).
 
 ### Key REST Endpoints (`/data/git-studio/api/*`)
 
-| Method & Path | Purpose |
-|---|---|
-| `GET /agent/manifest` | Discover module version (`0.4.0`), active `repoIds`, auth header, worktrees base dir, and endpoints |
-| `GET /agent/worktrees?repoId=...` | List linked worktrees with agent metadata, `aheadOfBase`, changed Ignition resources vs live, and `hasConflictsWithLive` |
-| `POST /agent/worktree/claim` | Claim an isolated branch (`agent/<name>/<slug>`) & linked worktree |
-| `GET /agent/worktree/files` | List non-sensitive files inside a claimed worktree (`prefix?`) |
-| `GET /agent/worktree/file` | Read one UTF-8 file inside a claimed worktree (512 KiB cap) |
-| `POST /agent/worktree/file` | Atomically write a UTF-8 file (strict JSON validation unless `allowInvalidJson=true`) |
-| `POST /agent/worktree/delete-file` | Delete a non-sensitive file inside a claimed worktree |
-| `POST /agent/worktree/commit` | Commit isolated changes inside the worktree (`markReady?`) without affecting live `main` |
-| `POST /agent/worktree/status` | Update status (`WORKING`, `READY`, `MERGED`, `ABANDONED`) and optional note |
-| `POST /agent/worktree/promote` | Apply worktree to live (`mode: "merge" \| "import" \| "switch"`, optional `cleanup`), enforce RBAC/safety guards, and rescan |
-| `POST /commit/restore-file` | Restore a single file from a historical commit and rescan |
-| `GET /diff/semantic` | Ignition-aware semantic diff for Perspective views, hierarchical tags/UDTs, manifests, and 8.3 JSON config |
-| `GET /conflicts` · `POST /conflicts/resolve` · `POST /conflicts/complete` · `POST /conflicts/abort` | Full visual merge conflict lifecycle with `INVALID_JSON` checks |
-| `GET /ssh/keys` · `POST /ssh/generate` · `POST /ssh/import` · `POST /ssh/delete` | Encrypted Ed25519 SSH key management |
-| `GET /pr/link` | Generate provider compare/PR/MR URL for GitHub, GitLab, Bitbucket, Azure DevOps, or Gitea |
+| Method & Path | Role | Purpose |
+|---|---|---|
+| `GET /agent/manifest` | Any | Module version (`0.4.1`), allowed `repoIds`, auth header, worktrees dir, and routes |
+| `GET /agent/worktrees?repoId=...` | Any (owner-filtered for `AGENT`) | Linked worktrees, metadata, `aheadOfBase`, changed resources, and 3-way `mergePreview` |
+| `POST /agent/worktree/claim` | Any | Claim isolated branch & owned worktree with lease and optional `reservedResources` |
+| `GET /agent/worktree/files` | Any (owner for `AGENT`) | Paginated non-sensitive file listing (`prefix?`, `offset?`, `limit?`) |
+| `GET /agent/worktree/file` | Any (owner for `AGENT`) | Read UTF-8 file (512 KiB cap) |
+| `POST /agent/worktree/file` | Any (owner for `AGENT`) | Atomic UTF-8 write (allowlist + secret scan + strict Ignition validation; optional `expectedHeadSha`) |
+| `POST /agent/worktree/delete-file` | Any (owner for `AGENT`) | Delete an allowed Ignition file (optional `expectedHeadSha`) |
+| `GET /agent/worktree/validate` | Any (owner for `AGENT`) | Validate changed Ignition resources and scan for secrets |
+| `GET /agent/worktree/merge-preview` | Any (owner for `AGENT`) | Off-live 3-way merge preview and sibling overlap check |
+| `POST /agent/worktree/renew-lease` | Any (owner for `AGENT`) | Extend worktree lease expiration |
+| `POST /agent/worktree/commit` | Any (owner for `AGENT`) | Validate, secret-scan, and commit worktree changes (`markReady?`, clears approval) |
+| `POST /agent/worktree/status` | Any (owner for `AGENT`; no `MERGED`) | Update status (`WORKING`, `READY`, `ABANDONED`) and optional note |
+| `POST /agent/worktree/approve` | `REVIEWER`, `ADMIN` | SHA-bound approval after validation, secret scan, and clean merge preview |
+| `POST /agent/worktree/promote` | `RELEASER`, `ADMIN` (no API token by default) | Promote exact approved commit (`mode=merge`), backup ref, rescan, rollback on failure |
+| `GET /ssh/known-hosts` · `POST /ssh/known-hosts/add` · `POST /ssh/known-hosts/remove` | `ADMIN` | Manage pinned SSH host keys (`StrictHostKeyChecking=yes`) |
+| `GET /diff/semantic` · `GET /conflicts` · `GET /pr/link` | Human / scoped `AGENT` | Semantic diff, conflict resolution, and PR compare links |
 
-### Zero-Dependency MCP Server (`tools/git-studio-mcp.mjs` v0.4.0)
+### Zero-Dependency MCP Server (`tools/git-studio-mcp.mjs` v0.4.1)
 
 Requires Node.js 22+ (no `npm install` needed).
 
@@ -80,38 +91,21 @@ Requires Node.js 22+ (no `npm install` needed).
 }
 ```
 
-**14 tools exposed:** `ignition_git_manifest`, `ignition_git_repos`, `ignition_git_claim_worktree`, `ignition_git_list_worktrees`, `ignition_git_list_worktree_files`, `ignition_git_read_worktree_file`, `ignition_git_write_worktree_file`, `ignition_git_delete_worktree_file`, `ignition_git_commit_worktree`, `ignition_git_set_worktree_status`, `ignition_git_diff_worktree`, `ignition_git_semantic_diff`, `ignition_git_conflicts`, `ignition_git_promote_worktree`.
-
----
-
-## Architecture
-
-```text
-ignition-git-studio/
-├── common/    (DG scope)  DTOs (v0.1–v0.4), @RpcInterface, CommitGraphLayoutEngine, IgnitionResourceClassifier, SemanticIgnitionDiff
-├── gateway/   (G scope)   HybridGitEngine (Native CLI + JGit 7.1 + Apache SSHD), PureJavaWorktreeManager, WorktreeFiles,
-│                          MergeConflicts, PullRequestLinks, CredentialStore (SystemEncryptionService), IgnitionSafetyGuard,
-│                          GitStudioService (Audit + RBAC), REST & RPC
-├── web-ui/    (G scope)   React 18 TypeScript SystemJS UMD bundle (mounted/gitStudio.js, #21272a dark, custom Select, SVG graph)
-│                          + standalone interactive preview
-├── designer/  (D scope)   DOCK_SIDE_WEST responsive sidebar & 3-pane workbench, GitStatusBarWidget, DesignerProjectReloader,
-│                          AgentWorktreeReviewPanel (live pop-out sync), ConflictResolverPanel, SshKeysPanel, Semantic DiffViewerPanel
-└── tools/                 git-studio-mcp.mjs (v0.4.0, zero-dependency Node stdio MCP server, 14 tools)
-```
+**16 hardened tools exposed** (promotion, `allowInvalidJson`, and `forceSensitive` are intentionally excluded from agent MCP): `ignition_git_manifest`, `ignition_git_repos`, `ignition_git_claim_worktree`, `ignition_git_list_worktrees`, `ignition_git_list_worktree_files`, `ignition_git_read_worktree_file`, `ignition_git_write_worktree_file`, `ignition_git_delete_worktree_file`, `ignition_git_validate_worktree`, `ignition_git_merge_preview`, `ignition_git_renew_lease`, `ignition_git_commit_worktree`, `ignition_git_set_worktree_status`, `ignition_git_diff_worktree`, `ignition_git_semantic_diff`, `ignition_git_conflicts`.
 
 ---
 
 ## Building, Testing & Signing
 
 ```bash
-# Run all unit tests (:common 11, :gateway 32, :designer 77), build React WebUI bundle, and package .modl
+# Run all unit tests (:common 22, :gateway 40, :designer 83), build React WebUI bundle, and package .modl
 ./gradlew clean test build
 
 # Run MCP & CLI smoke tests (3 tests)
 node --test tools/git-studio-clients.test.mjs
 ```
 
-Output module: `build/IgnitionGitStudio.unsigned.modl` (`version 0.4.0`, bundles `org.eclipse.jgit-7.1.0`, `org.eclipse.jgit.ssh.apache-7.1.0`, `sshd-osgi-2.14.0`, `sshd-sftp-2.14.0`, `eddsa-0.3.0`, `java-diff-utils-4.18`, `JavaEWAH-1.2.3` without `slf4j-api`/`gson`/`bouncycastle` conflicts).
+Output module: `build/IgnitionGitStudio.unsigned.modl` (`version 0.4.1`).
 
 Sign for production distribution:
 
@@ -124,27 +118,24 @@ Sign for production distribution:
   -Pignition.signing.certPassword=...
 ```
 
-### Standalone WebUI Preview (No Gateway Required)
-
-```bash
-cd web-ui && npm install && npm run build:standalone
-# Open web-ui/dist-standalone/index.html
-```
-
 ---
 
-## Installation & Safety Properties
+## JVM Policy & Safety Properties (`ignition.conf`)
 
-1. Install the `.modl` via **Platform → System → Modules** (for unsigned dev builds, launch Ignition with `-Dignition.allowunsignedmodules=true`).
-2. Open **Platform → Git Studio** in the Gateway, or use the bottom **StatusBar pill** / **View → Panels → Git Studio** inside the Designer.
-3. Optional JVM system properties in `ignition.conf`:
-   - `-Dgitstudio.protectedMode=true` — force protected read-safe mode.
-   - `-Dgitstudio.protectedModes=prod,production` — deployment modes that block live tree mutations.
-   - `-Dgitstudio.promoteActors=Ada,Bob` — case-insensitive allowlist for live promotion, merge, checkout, conflict completion/abort, file restore, discard, and pull (`403 RBAC_DENIED` otherwise).
-   - `-Dgitstudio.blockApiTokenPromote=true` — block API-token callers from promoting to live so a human session is required.
+- `-Dgitstudio.protectedMode=true` / `-Dgitstudio.protectedModes=prod,production`
+- `-Dgitstudio.adminRoles=...`, `-Dgitstudio.releaserRoles=...`, `-Dgitstudio.reviewerRoles=...`
+- `-Dgitstudio.adminActors=...`, `-Dgitstudio.releaserActors=...`, `-Dgitstudio.reviewerActors=...`, `-Dgitstudio.agentActors=...` (legacy `-Dgitstudio.promoteActors=...` maps to `RELEASER`)
+- `-Dgitstudio.blockApiTokenPromote=true` (default `true`)
+- `-Dgitstudio.allowApiTokenPrivileged=false` (default `false`)
+- `-Dgitstudio.allowAgentGatewayData=false` (default `false`)
+- `-Dgitstudio.agentAllowedRepos=project:PlantSCADA,...` (optional allowlist)
+- `-Dgitstudio.requireIndependentReviewer=true` (block self-approval)
+- `-Dgitstudio.allowLegacyPromoteModes=false` (default `false`)
+- `-Dgitstudio.worktreeLeaseSeconds=14400` · `-Dgitstudio.maxWorktreesPerRepo=16`
+- `-Dgitstudio.allowedRemoteHosts=...` · `-Dgitstudio.allowInsecureHttp=false` · `-Dgitstudio.allowLocalFileRemotes=false` · `-Dgitstudio.allowPrivateRemotes=false`
 
 ---
 
 ## License
 
-See [LICENSE](./LICENSE).
+Licensed under the Apache License, Version 2.0. See [LICENSE](./LICENSE), [NOTICE](./NOTICE), and [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md).

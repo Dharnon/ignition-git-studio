@@ -2,8 +2,12 @@ package io.rungsmith.ignition.gitstudio.designer.ui;
 
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ActionResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeMeta;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.MergePreviewResult;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 import io.rungsmith.ignition.gitstudio.designer.client.AsyncRunner;
@@ -53,11 +57,15 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
     private final JPanel badgeRow = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
     private final JPanel metaRow = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
     private final Banner conflictBanner = new Banner(Banner.Kind.WARNING);
+    private final Banner feedbackBanner = new Banner(Banner.Kind.INFO);
     private final JPanel header = Ui.panel(new BorderLayout(0, 8), Ui.Surface.ELEVATED);
     private final JPanel actionBar = Ui.panel(new WrapRowLayout(10, 6), Ui.Surface.BG);
     private final JPanel noteBar = Ui.panel(new BorderLayout(8, 0), Ui.Surface.BG);
 
     private final GitButton applyButton;
+    private final GitButton validateButton;
+    private final GitButton mergePreviewButton;
+    private final GitButton approveButton;
     private final GitButton importButton;
     private final GitButton switchButton;
     private final GitButton pushPrButton;
@@ -79,6 +87,9 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
     private AgentWorktreeInfo info;
     private int diffGeneration;
 
+    private static final String LEGACY_MODE_DISABLED_TIP =
+        "Disabled by default in v0.4.1 \u2014 approve commit and merge instead";
+
     public AgentWorktreeReviewPanel(WorkspaceHost host, Callbacks callbacks) {
         this(host, callbacks, false);
     }
@@ -90,6 +101,9 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
         backButton = Ui.button(popOut ? "Close" : "Commit tree", GitButton.Variant.GHOST, e -> callbacks.close());
         applyButton = Ui.button("Apply & Merge to Live", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> applyAndMerge());
+        validateButton = Ui.button("Validate", GitButton.Variant.DEFAULT, e -> validateWorktree());
+        mergePreviewButton = Ui.button("Merge Preview", GitButton.Variant.DEFAULT, e -> previewMerge());
+        approveButton = Ui.button("Approve Commit", GitButton.Variant.DEFAULT, e -> approveCommit());
         importButton = Ui.button("Import Resources", c -> GitIcons.pull(13, c), GitButton.Variant.DEFAULT, e -> importResources());
         switchButton = Ui.button("Switch Designer to Branch", c -> GitIcons.branch(13, c), GitButton.Variant.DEFAULT, e -> switchDesigner());
         pushPrButton = Ui.button("Push & PR", c -> GitIcons.push(13, c), GitButton.Variant.DEFAULT, e -> pushAndPr());
@@ -100,8 +114,13 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         commitReadyButton = Ui.button("Commit & Mark Ready", c -> GitIcons.commit(13, c), GitButton.Variant.DEFAULT, e -> commit(true));
         backButton.setName("closeReviewButton");
         applyButton.setName("applyMergeButton");
+        validateButton.setName("validateWorktreeButton");
+        mergePreviewButton.setName("mergePreviewButton");
+        approveButton.setName("approveCommitButton");
         importButton.setName("importResourcesButton");
+        importButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
         switchButton.setName("switchDesignerButton");
+        switchButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
         pushPrButton.setName("pushPrButton");
         pushPrButton.setToolTipText("Push this worktree's branch to the remote and open a pull-request compare link");
         lockButton.setName("lockButton");
@@ -117,6 +136,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         JPanel metaStack = Ui.panel(new BorderLayout(0, 4), Ui.Surface.NONE);
         metaStack.add(metaRow, BorderLayout.NORTH);
         conflictBanner.setVisible(false);
+        feedbackBanner.setVisible(false);
+        feedbackBanner.setName("reviewFeedbackBanner");
         JPanel headerStack = Ui.panel(new BorderLayout(0, 6), Ui.Surface.NONE);
         headerStack.add(titleRow, BorderLayout.NORTH);
         headerStack.add(metaStack, BorderLayout.CENTER);
@@ -125,6 +146,9 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         // action bar
         JPanel primary = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
         primary.add(applyButton);
+        primary.add(approveButton);
+        primary.add(validateButton);
+        primary.add(mergePreviewButton);
         primary.add(importButton);
         primary.add(switchButton);
         primary.add(pushPrButton);
@@ -145,7 +169,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         JPanel top = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
         JPanel topStack = Ui.panel(new BoxLayout(new JPanel(), BoxLayout.Y_AXIS), Ui.Surface.NONE);
         topStack.setLayout(new BoxLayout(topStack, BoxLayout.Y_AXIS));
-        for (JComponent c : new JComponent[] {header, conflictBanner, actionBar, noteBar}) {
+        for (JComponent c : new JComponent[] {header, conflictBanner, feedbackBanner, actionBar, noteBar}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             topStack.add(c);
         }
@@ -209,29 +233,66 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         badgeRow.removeAll();
         badgeRow.add(AgentUi.agentBadge(agent));
         badgeRow.add(AgentUi.statusBadge(status));
+        AgentWorktreeMeta meta = newInfo.meta();
+        String approvedSha = meta == null ? null : meta.approvedSha();
+        String headSha = wt == null ? null : wt.headSha();
+        if (approvedSha != null && !approvedSha.isBlank() && headSha != null && approvedSha.equals(headSha)) {
+            Pill approvedPill = Pill.success("Approved @ " + shortSha(approvedSha), null);
+            approvedPill.setName("approvalStatusPill");
+            if (meta.approvedBy() != null && !meta.approvedBy().isBlank()) {
+                approvedPill.setToolTipText("Approved by " + meta.approvedBy());
+            }
+            badgeRow.add(approvedPill);
+        } else if (approvedSha != null && !approvedSha.isBlank()) {
+            Pill stalePill = Pill.warning("Approval stale", null);
+            stalePill.setName("approvalStatusPill");
+            stalePill.setToolTipText("Approved @ " + shortSha(approvedSha) + ", HEAD is " + shortSha(headSha)
+                + " \u2014 re-approve before merging");
+            badgeRow.add(stalePill);
+        } else {
+            Pill pendingPill = Pill.neutral("Pending approval", null);
+            pendingPill.setName("approvalStatusPill");
+            badgeRow.add(pendingPill);
+        }
         titleLabel.setText(AgentUi.task(newInfo));
 
         metaRow.removeAll();
         String branch = wt == null || wt.branch() == null ? "(detached)" : wt.branch();
         metaRow.add(Pill.ofType("LOCAL_BRANCH", branch, GitIcons.branch(11, GitThemePalette.current().pillColors("LOCAL_BRANCH").foreground())));
-        String base = newInfo.meta() == null || newInfo.meta().baseBranch() == null ? "main" : newInfo.meta().baseBranch();
+        String base = meta == null || meta.baseBranch() == null ? "main" : meta.baseBranch();
         metaRow.add(Pill.neutral(newInfo.aheadOfBase() + " ahead of " + base, null));
+        if (meta != null && meta.ownerPrincipal() != null && !meta.ownerPrincipal().isBlank()) {
+            metaRow.add(Ui.muted("owner " + meta.ownerPrincipal()));
+        }
+        if (meta != null && meta.approvedBy() != null && !meta.approvedBy().isBlank()
+                && approvedSha != null && approvedSha.equals(headSha)) {
+            metaRow.add(Ui.muted("approved by " + meta.approvedBy()));
+        }
+        if (meta != null && meta.leaseExpiresEpochSeconds() != null && meta.leaseExpiresEpochSeconds() > 0) {
+            long now = System.currentTimeMillis() / 1000L;
+            if (meta.leaseExpiresEpochSeconds() <= now) {
+                metaRow.add(Pill.warning("Lease expired", null));
+            } else {
+                metaRow.add(Ui.muted("lease expires " + Fmt.relativeTime(meta.leaseExpiresEpochSeconds())));
+            }
+        }
         if (wt != null && wt.dirtyCount() > 0) {
             metaRow.add(Pill.warning(Fmt.plural(wt.dirtyCount(), "uncommitted change"), null));
         }
         if (wt != null && wt.locked()) {
             metaRow.add(Pill.warning("locked", GitIcons.lock(11, GitThemePalette.current().warning())));
         }
-        if (newInfo.meta() != null && newInfo.meta().updatedEpochSeconds() > 0) {
-            metaRow.add(Ui.muted("updated " + Fmt.relativeTime(newInfo.meta().updatedEpochSeconds())));
+        if (meta != null && meta.updatedEpochSeconds() > 0) {
+            metaRow.add(Ui.muted("updated " + Fmt.relativeTime(meta.updatedEpochSeconds())));
         }
         metaRow.add(pathLabel);
         Ui.applyChildren(metaRow);   // freshly added muted labels take the active palette
         pathLabel.setText(wt == null || wt.path() == null ? "" : wt.path());
-        String note = newInfo.meta() == null ? null : newInfo.meta().note();
+        String note = meta == null ? null : meta.note();
         if (newInfo.worktree() == null || newInfo.worktree().path() == null || !newInfo.worktree().path().equals(previousPath)) {
             // a live refresh of the same worktree must not clobber what the user is typing
             noteField.setText(note == null ? "" : note);
+            feedbackBanner.setVisible(false);
         }
 
         conflictBanner.setVisible(newInfo.hasConflictsWithLive());
@@ -281,6 +342,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         titleLabel.setText("Select an agent worktree");
         metaRow.removeAll();
         conflictBanner.setVisible(false);
+        feedbackBanner.setVisible(false);
         resourceModel.setRows(List.of());
         resourceCount.setText("0");
         diffViewer.showEmpty();
@@ -300,12 +362,37 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return worktreePath() != null && !"MERGED".equals(status) && !"ABANDONED".equals(status);
     }
 
+    private boolean isApprovedAtHead() {
+        if (info == null || info.meta() == null || info.worktree() == null) {
+            return false;
+        }
+        String approved = info.meta().approvedSha();
+        String head = info.worktree().headSha();
+        return approved != null && !approved.isBlank() && head != null && approved.equals(head);
+    }
+
+    private static String shortSha(String sha) {
+        if (sha == null || sha.isBlank()) {
+            return "";
+        }
+        return sha.length() <= 7 ? sha : sha.substring(0, 7);
+    }
+
     private void updateButtons() {
         boolean has = worktreePath() != null;
         boolean open = canPromote();
-        applyButton.setEnabled(open);
-        importButton.setEnabled(open && resourceModel.getRowCount() > 0);
-        switchButton.setEnabled(open && info.worktree().branch() != null);
+        boolean approved = isApprovedAtHead();
+        applyButton.setEnabled(open && approved && !info.worktree().detached());
+        applyButton.setToolTipText(approved
+            ? "Merge approved commit " + shortSha(info.meta().approvedSha()) + " into the live branch"
+            : "Approve the current HEAD commit before merging to live");
+        validateButton.setEnabled(open);
+        mergePreviewButton.setEnabled(open);
+        approveButton.setEnabled(open && info.worktree().headSha() != null && !info.worktree().headSha().isBlank() && !approved);
+        importButton.setEnabled(false);
+        importButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
+        switchButton.setEnabled(false);
+        switchButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
         pushPrButton.setEnabled(has && info.worktree().branch() != null);
         boolean locked = has && info.worktree().locked();
         lockButton.setEnabled(has && !info.worktree().main());
@@ -367,7 +454,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return body;
     }
 
-    private void promote(String mode, String title, String message, String okText, String doneMessage, boolean offerCleanup) {
+    private void promote(String mode, String expectedSha, String title, String message, String okText,
+                         String doneMessage, boolean offerCleanup) {
         String path = worktreePath();
         if (!canPromote()) {
             return;
@@ -383,38 +471,118 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         final boolean cleanupWanted = cleanup != null && cleanup.isSelected();
         final String repo = host.repoId();
         SafetyDialogHelper.run(host.dialogParent(),
-            force -> host.client().promoteAgentWorktree(repo, path, mode, cleanupWanted, force),
-            r -> host.afterLiveFilesChanged(r, doneMessage), host::onError);
+            force -> host.client().promoteAgentWorktree(repo, path, mode, expectedSha, cleanupWanted, force),
+            r -> {
+                if (r != null && !r.ok() && SafetyDialogHelper.PROMOTE_ROLLED_BACK.equals(r.code())) {
+                    showFeedback(Banner.Kind.DANGER, "Promotion rolled back \u2014 live repository was restored. "
+                        + (r.message() == null ? "" : r.message()));
+                }
+                host.afterLiveFilesChanged(r, doneMessage);
+            }, host::onError);
+    }
+
+    private void showFeedback(Banner.Kind kind, String text) {
+        feedbackBanner.setKind(kind);
+        feedbackBanner.setText(text);
+        feedbackBanner.setVisible(true);
+        revalidate();
+        repaint();
+    }
+
+    public void validateWorktree() {
+        String path = worktreePath();
+        if (path == null) {
+            return;
+        }
+        String repo = host.repoId();
+        AsyncRunner.run(() -> host.client().validateWorktree(repo, path), report -> {
+            if (report == null) {
+                showFeedback(Banner.Kind.WARNING, "Validation returned no report.");
+                return;
+            }
+            List<ValidationIssue> issues = report.issues() == null ? List.of() : report.issues();
+            if (report.valid() && issues.isEmpty()) {
+                showFeedback(Banner.Kind.SUCCESS, "Validation passed \u2014 no syntax, JSON, or secret issues found.");
+            } else {
+                String summary = issues.stream().limit(3)
+                    .map(i -> (i.path() == null ? "" : Fmt.fileName(i.path()) + ": ") + i.message())
+                    .reduce((a, b) -> a + " | " + b).orElse("Validation reported errors.");
+                if (issues.size() > 3) {
+                    summary += " (+" + (issues.size() - 3) + " more)";
+                }
+                showFeedback(Banner.Kind.DANGER, Fmt.plural(issues.size(), "validation issue") + ": " + summary);
+            }
+        }, host::onError);
+    }
+
+    public void previewMerge() {
+        String path = worktreePath();
+        if (path == null) {
+            return;
+        }
+        String repo = host.repoId();
+        AsyncRunner.run(() -> host.client().mergePreview(repo, path), preview -> {
+            if (preview == null) {
+                showFeedback(Banner.Kind.WARNING, "Merge preview returned no result.");
+                return;
+            }
+            List<String> conflicts = preview.conflictPaths() == null ? List.of() : preview.conflictPaths();
+            List<String> overlaps = preview.siblingOverlaps() == null ? List.of() : preview.siblingOverlaps();
+            String base = preview.mergeBaseSha() == null ? "" : " (merge base " + shortSha(preview.mergeBaseSha()) + ")";
+            if (preview.clean() && conflicts.isEmpty() && overlaps.isEmpty()) {
+                showFeedback(Banner.Kind.SUCCESS, "Clean 3-way merge preview" + base + " \u2014 no conflicts or sibling overlaps.");
+            } else {
+                StringBuilder sb = new StringBuilder();
+                if (!conflicts.isEmpty()) {
+                    sb.append(Fmt.plural(conflicts.size(), "conflict")).append(": ")
+                        .append(String.join(", ", conflicts.subList(0, Math.min(3, conflicts.size()))));
+                }
+                if (!overlaps.isEmpty()) {
+                    if (sb.length() > 0) sb.append(" \u00b7 ");
+                    sb.append(Fmt.plural(overlaps.size(), "sibling overlap")).append(": ")
+                        .append(String.join(", ", overlaps.subList(0, Math.min(3, overlaps.size()))));
+                }
+                showFeedback(Banner.Kind.WARNING, "Merge preview" + base + " \u2014 " + sb);
+            }
+        }, host::onError);
+    }
+
+    public void approveCommit() {
+        if (info == null || worktreePath() == null || info.worktree().headSha() == null) {
+            return;
+        }
+        String repo = host.repoId();
+        String path = worktreePath();
+        String sha = info.worktree().headSha();
+        AsyncRunner.run(() -> host.client().approveAgentWorktree(repo, path, sha), r -> {
+            if (r != null && !r.ok()) {
+                SafetyDialogHelper.showBlock(host.dialogParent(), r);
+                showFeedback(Banner.Kind.DANGER, r.message() == null ? "Approval failed" : r.message());
+            } else {
+                showFeedback(Banner.Kind.SUCCESS, "Approved commit " + shortSha(sha) + " for merge to live.");
+            }
+            after(r, "Approved " + shortSha(sha));
+        }, host::onError);
     }
 
     public void applyAndMerge() {
-        if (info == null) {
+        if (info == null || !isApprovedAtHead()) {
             return;
         }
         String branch = info.worktree().branch() == null ? info.worktree().name() : info.worktree().branch();
-        promote("merge", "Apply & Merge to Live",
-            "Merge " + branch + " into the live branch? The Gateway rescans and the open Designer project is reloaded "
-                + "when it has no unsaved edits.", "Apply & Merge", "Merged " + branch + " into live", true);
+        String expectedSha = info.meta().approvedSha();
+        promote("merge", expectedSha, "Apply & Merge to Live",
+            "Merge approved commit " + shortSha(expectedSha) + " from " + branch + " into the live branch? "
+                + "The Gateway rescans and the open Designer project is reloaded when it has no unsaved edits.",
+            "Apply & Merge", "Merged " + branch + " into live", true);
     }
 
     public void importResources() {
-        if (info == null) {
-            return;
-        }
-        promote("import", "Import Resources",
-            "Copy the " + Fmt.plural(resourceModel.getRowCount(), "changed resource") + " of "
-                + info.worktree().name() + " into the live Gateway files? Existing live files for these resources are "
-                + "overwritten.", "Import Resources", "Imported resources from " + info.worktree().name(), false);
+        host.toast(WorkspaceHost.ToastKind.INFO, LEGACY_MODE_DISABLED_TIP);
     }
 
     public void switchDesigner() {
-        if (info == null || info.worktree().branch() == null) {
-            return;
-        }
-        String branch = info.worktree().branch();
-        promote("switch", "Switch Designer to Branch",
-            "Check out " + branch + " in the live repository so this Designer shows the agent's work?",
-            "Switch", "Switched live files to " + branch, false);
+        host.toast(WorkspaceHost.ToastKind.INFO, LEGACY_MODE_DISABLED_TIP);
     }
 
     /** Result of the Push &amp; PR flow (push response, PR link, remote). */
@@ -638,6 +806,22 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     public GitButton getApplyButton() {
         return applyButton;
+    }
+
+    public GitButton getValidateButton() {
+        return validateButton;
+    }
+
+    public GitButton getMergePreviewButton() {
+        return mergePreviewButton;
+    }
+
+    public GitButton getApproveButton() {
+        return approveButton;
+    }
+
+    public Banner getFeedbackBanner() {
+        return feedbackBanner;
     }
 
     public GitButton getImportButton() {

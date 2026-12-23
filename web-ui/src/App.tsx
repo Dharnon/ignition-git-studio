@@ -112,7 +112,24 @@ function refNameError(name: string): string | null {
   return null;
 }
 
-const SAFETY_CODES = new Set(["WARNING_DESIGNERS_CONNECTED", "WARNING_SENSITIVE", "PROTECTED_MODE", "RBAC_DENIED"]);
+const SAFETY_CODES = new Set([
+  "WARNING_DESIGNERS_CONNECTED",
+  "WARNING_SENSITIVE",
+  "PROTECTED_MODE",
+  "RBAC_DENIED",
+  "WORKTREE_OWNERSHIP_DENIED",
+  "SELF_APPROVAL_DENIED",
+  "SECRET_DETECTED",
+  "VALIDATION_FAILED",
+  "INVALID_JSON",
+  "NOT_APPROVED",
+  "PROMOTE_MODE_DISABLED",
+  "STALE_REVISION",
+  "LEASE_EXPIRED",
+  "RESOURCE_RESERVED",
+  "PAYLOAD_TOO_LARGE",
+  "PROMOTE_ROLLED_BACK",
+]);
 
 /* ==================== Error boundary ==================== */
 

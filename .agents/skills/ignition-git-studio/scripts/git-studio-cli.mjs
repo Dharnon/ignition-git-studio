@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CLI helper for Ignition Git Studio (v0.4.0).
+ * Zero-dependency CLI helper for Ignition Git Studio (v0.4.1).
  * Requires Node.js 22+. Works with any shell-capable AI agent without MCP setup.
  */
 import path from 'node:path';
@@ -13,12 +13,12 @@ const token = process.env.IGNITION_API_TOKEN || '';
 const defaultRepo = process.env.IGNITION_DEFAULT_REPO || '';
 const hostWorktreesDir = process.env.IGNITION_WORKTREES_HOST_DIR || '';
 
-const HELP = `Ignition Git Studio CLI (zero-dependency, Node 22+)
+const HELP = `Ignition Git Studio CLI v0.4.1 (zero-dependency, Node 22+)
 
 Environment:
   IGNITION_URL                 Gateway base URL (default: http://127.0.0.1:8088)
   IGNITION_API_TOKEN           Ignition 8.3 API token (X-Ignition-API-Token)
-  IGNITION_DEFAULT_REPO        Default repoId (e.g. project:PlantSCADA)
+  IGNITION_DEFAULT_REPO        Default repoId (e.g. project:PlantSCADA). Required if --repo omitted.
   IGNITION_WORKTREES_HOST_DIR  Host directory bind-mounted to data/git-worktrees
                                (adds hostPath to claim/list output)
 
@@ -27,37 +27,47 @@ Usage:
 
 Commands:
   manifest
-      Discover module version, repoIds, worktreesBaseDir, and agent routes.
+      Discover module version, allowed repoIds, worktreesBaseDir, and agent routes.
   repos
-      List Gateway and project repositories with live Git status.
-  list [--repo <id>]
-      List linked worktrees, agent metadata, changed resources, and conflicts.
-  claim --agent <name> --task <task> [--repo <id>] [--branch <b>] [--name <n>] [--base <ref>]
-      Claim an isolated branch and linked worktree.
-  files --worktree <path> [--prefix <rel>] [--repo <id>]
-      List files remotely without mounting the Gateway filesystem.
-  read-file --worktree <path> --path <rel> [--repo <id>]
+      List allowed repositories with live Git status.
+  list --repo <id>
+      List linked worktrees, ownership, leases, changed resources, and merge previews.
+  claim --repo <id> --agent <name> --task <task> [--branch <b>] [--name <n>] [--base <ref>]
+        [--reserved <path1,path2>]
+      Claim an isolated branch and leased linked worktree.
+  files --repo <id> --worktree <path> [--prefix <rel>] [--offset <n>] [--limit <n>]
+      List safe files remotely with pagination (default limit 200, max 500).
+  read-file --repo <id> --worktree <path> --path <rel>
       Return UTF-8 content and metadata (512 KiB maximum).
-  write-file --worktree <path> --path <rel> (--content <text> | --file <localPath|->)
-             [--allow-invalid-json] [--repo <id>]
-      Write UTF-8 text atomically. Use --file - to read stdin.
-  delete-file --worktree <path> --path <rel> [--repo <id>]
-      Delete one file in the linked worktree.
-  status --worktree <path> --state <WORKING|READY|MERGED|ABANDONED> [--note <text>] [--repo <id>]
-      Update worktree status and optional review note.
-  commit --worktree <path> --message <msg> [--ready] [--author-name <n>] [--author-email <e>]
-         [--force-sensitive] [--repo <id>]
-      Commit all changes in a linked worktree (optionally marking READY).
-  diff --worktree <path> --path <rel> [--repo <id>]
+  write-file --repo <id> --worktree <path> --path <rel> (--content <text> | --file <localPath|->)
+             [--expected-sha <sha>]
+      Write UTF-8 text atomically with strict Ignition validation and secret scanning.
+  delete-file --repo <id> --worktree <path> --path <rel> [--expected-sha <sha>]
+      Delete one allowed Ignition resource file in the linked worktree.
+  validate --repo <id> --worktree <path>
+      Run strict Ignition structural validation and secret scanning on the worktree.
+  merge-preview --repo <id> --worktree <path>
+      Run an off-live 3-way merge preview and sibling overlap check.
+  renew-lease --repo <id> --worktree <path>
+      Extend the lease expiration for an owned linked worktree.
+  status --repo <id> --worktree <path> --state <WORKING|READY|MERGED|ABANDONED> [--note <text>]
+      Update worktree status and optional review note (agents: WORKING, READY, ABANDONED).
+  commit --repo <id> --worktree <path> --message <msg> [--ready] [--author-name <n>]
+         [--author-email <e>] [--expected-sha <sha>]
+      Validate, scan for secrets, and commit all changes in a linked worktree.
+  approve --repo <id> --worktree <path> [--expected-sha <sha>]
+      Record SHA-bound approval for a READY worktree (human REVIEWER/ADMIN only).
+  diff --repo <id> --worktree <path> --path <rel>
       Line diff comparing live vs linked worktree for a file or resource folder.
-  semantic-diff --path <rel> [--worktree <path>] [--staged] [--sha <sha>] [--repo <id>]
+  semantic-diff --repo <id> --path <rel> [--worktree <path>] [--staged] [--sha <sha>]
       Semantic Ignition diff for Perspective views, tags/UDTs, manifests, and JSON config.
-  conflicts [--repo <id>]
-      List unresolved merge conflicts with ours/theirs/base/working content.
-  pr-link --branch <b> [--base <base>] [--remote <r>] [--repo <id>]
-      Generate a PR/MR compare URL for the configured remote.
-  promote --worktree <path> [--mode merge|import|switch] [--cleanup] [--force] [--repo <id>]
-      Promote a worktree to live and rescan (only when explicitly approved by user).
+  conflicts --repo <id>
+      List unresolved merge conflicts (human REVIEWER/RELEASER/ADMIN only).
+  pr-link --repo <id> --branch <b> [--base <base>] [--remote <r>]
+      Generate a PR/MR compare URL for the configured remote (human REVIEWER/RELEASER/ADMIN only).
+  promote --repo <id> --worktree <path> [--mode merge|import|switch] [--expected-sha <sha>]
+          [--cleanup] [--force]
+      Promote an approved worktree to live with backup ref and rollback (human RELEASER/ADMIN only).
 `;
 
 function redact(value) {
@@ -151,7 +161,7 @@ async function resolveWorktreesBaseDir() {
     const res = await apiRequest('GET', 'agent/manifest');
     if (res.ok && res.data?.worktreesBaseDir) return res.data.worktreesBaseDir;
   } catch {
-    // Fall back to /git-worktrees/ marker detection in computeHostPath.
+    // Fall back to /git-worktrees/ marker detection.
   }
   return null;
 }
@@ -171,9 +181,18 @@ function requireOpt(values, key, flagName) {
   return v.trim();
 }
 
-function repoOpt(values) {
+function requireRepo(values) {
   const v = values.repo || defaultRepo;
-  return v && v.trim() ? v.trim() : undefined;
+  if (typeof v !== 'string' || !v.trim()) {
+    fail('Missing required repository ID. Pass --repo <id> or set IGNITION_DEFAULT_REPO.');
+  }
+  return v.trim();
+}
+
+function parseOptionalInt(raw, flagName) {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw)) fail(`Invalid ${flagName} "${raw}". Expected a non-negative integer.`);
+  return Number.parseInt(raw, 10);
 }
 
 async function main() {
@@ -199,19 +218,21 @@ async function main() {
         branch: { type: 'string' },
         base: { type: 'string' },
         remote: { type: 'string' },
+        reserved: { type: 'string' },
         worktree: { type: 'string' },
         state: { type: 'string' },
         note: { type: 'string' },
         message: { type: 'string' },
         'author-name': { type: 'string' },
         'author-email': { type: 'string' },
+        'expected-sha': { type: 'string' },
         ready: { type: 'boolean' },
-        'force-sensitive': { type: 'boolean' },
         path: { type: 'string' },
         prefix: { type: 'string' },
+        offset: { type: 'string' },
+        limit: { type: 'string' },
         content: { type: 'string' },
         file: { type: 'string' },
-        'allow-invalid-json': { type: 'boolean' },
         staged: { type: 'boolean' },
         sha: { type: 'string' },
         mode: { type: 'string' },
@@ -240,7 +261,7 @@ async function main() {
       break;
     }
     case 'list': {
-      res = await apiRequest('GET', 'agent/worktrees', { repoId: repoOpt(v) });
+      res = await apiRequest('GET', 'agent/worktrees', { repoId: requireRepo(v) });
       if (res.ok && Array.isArray(res.data) && hostWorktreesDir) {
         const baseDir = await resolveWorktreesBaseDir();
         res.data = res.data.map((entry) => enrichWorktreeEntry(entry, baseDir));
@@ -248,13 +269,17 @@ async function main() {
       break;
     }
     case 'claim': {
+      const reservedResources = v.reserved
+        ? v.reserved.split(',').map((s) => s.trim()).filter(Boolean)
+        : undefined;
       res = await apiRequest('POST', 'agent/worktree/claim', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         agentName: requireOpt(v, 'agent', '--agent'),
         task: requireOpt(v, 'task', '--task'),
         name: v.name,
         branch: v.branch,
         baseRef: v.base,
+        reservedResources,
       });
       if (res.ok && res.data?.worktree && hostWorktreesDir) {
         const baseDir = await resolveWorktreesBaseDir();
@@ -267,9 +292,14 @@ async function main() {
     case 'read-file':
     case 'write-file':
     case 'delete-file': {
-      const fields = { repoId: repoOpt(v), worktreePath: requireOpt(v, 'worktree', '--worktree') };
+      const fields = { repoId: requireRepo(v), worktreePath: requireOpt(v, 'worktree', '--worktree') };
       if (command === 'files') {
-        res = await apiRequest('GET', 'agent/worktree/files', { ...fields, prefix: v.prefix });
+        res = await apiRequest('GET', 'agent/worktree/files', {
+          ...fields,
+          prefix: v.prefix,
+          offset: parseOptionalInt(v.offset, '--offset'),
+          limit: parseOptionalInt(v.limit, '--limit'),
+        });
         break;
       }
       fields.path = requireOpt(v, 'path', '--path');
@@ -282,10 +312,37 @@ async function main() {
         } catch (err) {
           fail('Cannot read input file: ' + err.message);
         }
-        if (v['allow-invalid-json']) fields.allowInvalidJson = true;
+        if (v['expected-sha']) fields.expectedHeadSha = v['expected-sha'];
       }
-      res = await apiRequest(command === 'read-file' ? 'GET' : 'POST',
-        command === 'delete-file' ? 'agent/worktree/delete-file' : 'agent/worktree/file', fields);
+      if (command === 'delete-file' && v['expected-sha']) {
+        fields.expectedHeadSha = v['expected-sha'];
+      }
+      res = await apiRequest(
+        command === 'read-file' ? 'GET' : 'POST',
+        command === 'delete-file' ? 'agent/worktree/delete-file' : 'agent/worktree/file',
+        fields,
+      );
+      break;
+    }
+    case 'validate': {
+      res = await apiRequest('GET', 'agent/worktree/validate', {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+      });
+      break;
+    }
+    case 'merge-preview': {
+      res = await apiRequest('GET', 'agent/worktree/merge-preview', {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+      });
+      break;
+    }
+    case 'renew-lease': {
+      res = await apiRequest('POST', 'agent/worktree/renew-lease', {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+      });
       break;
     }
     case 'status': {
@@ -294,7 +351,7 @@ async function main() {
         fail(`Invalid --state "${state}". Expected WORKING, READY, MERGED, or ABANDONED.`);
       }
       res = await apiRequest('POST', 'agent/worktree/status', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         worktreePath: requireOpt(v, 'worktree', '--worktree'),
         status: state,
         note: v.note,
@@ -303,19 +360,27 @@ async function main() {
     }
     case 'commit': {
       res = await apiRequest('POST', 'agent/worktree/commit', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         worktreePath: requireOpt(v, 'worktree', '--worktree'),
         message: requireOpt(v, 'message', '--message'),
         authorName: v['author-name'],
         authorEmail: v['author-email'],
         markReady: Boolean(v.ready),
-        forceSensitive: Boolean(v['force-sensitive']),
+        expectedHeadSha: v['expected-sha'],
+      });
+      break;
+    }
+    case 'approve': {
+      res = await apiRequest('POST', 'agent/worktree/approve', {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+        expectedSha: v['expected-sha'],
       });
       break;
     }
     case 'diff': {
       res = await apiRequest('GET', 'diff', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         worktreePath: requireOpt(v, 'worktree', '--worktree'),
         path: requireOpt(v, 'path', '--path'),
       });
@@ -323,7 +388,7 @@ async function main() {
     }
     case 'semantic-diff': {
       res = await apiRequest('GET', 'diff/semantic', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         path: requireOpt(v, 'path', '--path'),
         worktreePath: v.worktree,
         staged: v.staged ? 'true' : undefined,
@@ -332,12 +397,12 @@ async function main() {
       break;
     }
     case 'conflicts': {
-      res = await apiRequest('GET', 'conflicts', { repoId: repoOpt(v) });
+      res = await apiRequest('GET', 'conflicts', { repoId: requireRepo(v) });
       break;
     }
     case 'pr-link': {
       res = await apiRequest('GET', 'pr/link', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         branch: requireOpt(v, 'branch', '--branch'),
         baseBranch: v.base,
         remote: v.remote,
@@ -350,9 +415,10 @@ async function main() {
         fail(`Invalid --mode "${mode}". Expected merge, import, or switch.`);
       }
       res = await apiRequest('POST', 'agent/worktree/promote', {
-        repoId: repoOpt(v),
+        repoId: requireRepo(v),
         worktreePath: requireOpt(v, 'worktree', '--worktree'),
         mode,
+        expectedSha: v['expected-sha'],
         cleanup: Boolean(v.cleanup),
         force: Boolean(v.force),
       });

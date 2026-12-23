@@ -5,13 +5,11 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static java.nio.file.StandardCopyOption.*;
 
-import com.inductiveautomation.ignition.common.gson.JsonParseException;
-import com.inductiveautomation.ignition.common.gson.JsonParser;
-import com.inductiveautomation.ignition.common.gson.stream.JsonReader;
-import com.inductiveautomation.ignition.common.gson.stream.JsonToken;
-
 import io.rungsmith.ignition.gitstudio.common.Constants;
+import io.rungsmith.ignition.gitstudio.common.GitJson;
 import io.rungsmith.ignition.gitstudio.common.ignition.IgnitionResourceClassifier;
+import io.rungsmith.ignition.gitstudio.common.ignition.IgnitionResourceValidator;
+import io.rungsmith.ignition.gitstudio.common.ignition.SecretContentScanner;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.*;
 
 import java.io.*;
@@ -20,11 +18,18 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 
 final class WorktreeFiles {
-    private static final int LIMIT = 512 * 1024;
+    static final int LIMIT = 512 * 1024;
+    static final int DEFAULT_PAGE_LIMIT = 200;
+    static final int MAX_PAGE_LIMIT = 500;
+    static final int MAX_WALKED_ENTRIES = 5000;
+
+    private static final Set<String> BINARY_EXTENSIONS = Set.of(
+            "png", "jpg", "jpeg", "gif", "ico", "pdf", "zip", "jar", "modl", "class",
+            "woff", "woff2", "ttf", "otf", "bin", "db", "sqlite", "idb", "exe", "so", "dll");
 
     private WorktreeFiles() {}
 
-    private static boolean blocked(String path) {
+    static boolean blocked(String path) {
         for (Path part : Path.of(path)) {
             String name = part.toString();
             if (reserved(name) || name.equalsIgnoreCase(".git") || name.equalsIgnoreCase(".resources")
@@ -44,14 +49,26 @@ final class WorktreeFiles {
         }
     }
 
-    private static boolean binary(byte[] data) {
+    static boolean binary(byte[] data) {
         for (byte b : data) if (b == 0) return true;
         return false;
     }
 
-    static List<WorktreeFileEntry> list(Path root, String prefix) throws IOException {
+    static boolean isBinaryExtension(String path) {
+        int slash = path.lastIndexOf('/');
+        int dot = path.lastIndexOf('.');
+        if (dot <= slash || dot == path.length() - 1) return false;
+        return BINARY_EXTENSIONS.contains(path.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    static WorktreeFilePage list(Path root, String prefix, int offset, int limit) throws IOException {
         if (prefix != null) safe(root, prefix);
-        List<WorktreeFileEntry> result = new ArrayList<>();
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.min(MAX_PAGE_LIMIT, Math.max(1, limit <= 0 ? DEFAULT_PAGE_LIMIT : limit));
+        List<WorktreeFileEntry> matched = new ArrayList<>();
+        boolean[] walkedTruncated = {false};
+        int[] walkedCount = {0};
+
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             private String relative(Path file) {
                 return root.relativize(file).toString().replace(File.separatorChar, '/');
@@ -64,18 +81,31 @@ final class WorktreeFiles {
             }
 
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                if (!attrs.isRegularFile()) return FileVisitResult.CONTINUE;
                 String path = relative(file);
-                if (attrs.isRegularFile() && (prefix == null || path.startsWith(prefix)) && !blocked(path)) {
-                    result.add(new WorktreeFileEntry(path, attrs.size(),
+                if (blocked(path)) return FileVisitResult.CONTINUE;
+                walkedCount[0]++;
+                if (walkedCount[0] > MAX_WALKED_ENTRIES) {
+                    walkedTruncated[0] = true;
+                    return FileVisitResult.TERMINATE;
+                }
+                if (prefix == null || path.startsWith(prefix)) {
+                    matched.add(new WorktreeFileEntry(path, attrs.size(),
                             IgnitionResourceClassifier.classify(path).category(),
-                            binary(bytes(file, 8192))));
+                            isBinaryExtension(path)));
                 }
                 return FileVisitResult.CONTINUE;
             }
         });
-        result.sort(Comparator.comparing(WorktreeFileEntry::path));
-        return result;
+
+        matched.sort(Comparator.comparing(WorktreeFileEntry::path));
+        int total = matched.size();
+        int from = Math.min(safeOffset, total);
+        int to = Math.min(total, from + safeLimit);
+        List<WorktreeFileEntry> page = matched.subList(from, to).stream().toList();
+        boolean truncated = walkedTruncated[0] || to < total;
+        return new WorktreeFilePage(page, safeOffset, safeLimit, total, truncated);
     }
 
     private static Path regularFile(Path root, String path) {
@@ -103,34 +133,88 @@ final class WorktreeFiles {
                 binary ? "" : new String(data, UTF_8), true, binary, data.length);
     }
 
-    static ActionResponse validateJson(String path, String content) {
-        if (!path.toLowerCase(Locale.ROOT).endsWith(".json")) return null;
-        try {
-            if (content == null || content.isBlank()) throw new JsonParseException("Empty JSON");
-            // Ignition's Gson parseString is lenient about comments and unquoted names.
-            try (var reader = new JsonReader(new StringReader(content))) {
-                reader.skipValue();
-                if (reader.peek() != JsonToken.END_DOCUMENT) throw new JsonParseException("Trailing data");
-            }
-            JsonParser.parseString(content);
-            return null;
-        } catch (IOException | JsonParseException ex) {
-            return new ActionResponse(false, "Invalid JSON syntax: " + GitStudioService.safeMessage(ex),
-                    "INVALID_JSON", null, false, List.of(), List.of());
-        }
+    static ActionResponse secretResponse(List<SecretFinding> findings, List<String> paths) {
+        String summary = findings.stream()
+                .map(f -> f.rule() + " at " + f.path() + ":" + f.line())
+                .limit(5)
+                .collect(java.util.stream.Collectors.joining(", "));
+        return new ActionResponse(
+                false,
+                "Secret content detected (" + summary + ")",
+                "SECRET_DETECTED",
+                GitJson.toJson(findings),
+                false,
+                List.of(),
+                paths);
     }
 
-    static ActionResponse write(Path root, String path, String content, boolean allowInvalidJson)
-            throws IOException {
+    static ActionResponse validateContent(String path, String content, Collection<String> siblingFileNames) {
+        ValidationReport report = IgnitionResourceValidator.validateFile(path, content, siblingFileNames);
+        if (report.valid()) return null;
+        boolean syntax = report.issues().stream().anyMatch(i -> i.rule().startsWith("JSON_"));
+        ValidationIssue first = report.issues().get(0);
+        String prefix = syntax ? "Invalid JSON syntax: " : "Validation failed: ";
+        return new ActionResponse(
+                false,
+                prefix + first.message(),
+                syntax ? "INVALID_JSON" : "VALIDATION_FAILED",
+                GitJson.toJson(report),
+                false,
+                List.of(),
+                List.of(path));
+    }
+
+    static ActionResponse validateJson(String path, String content) {
+        return validateContent(path, content, null);
+    }
+
+    static Set<String> listSiblingFileNames(Path file) {
+        Path parent = file.getParent();
+        if (parent == null || !Files.isDirectory(parent, NOFOLLOW_LINKS)) return Set.of();
+        Set<String> names = new LinkedHashSet<>();
+        try (var stream = Files.list(parent)) {
+            stream.filter(p -> Files.isRegularFile(p, NOFOLLOW_LINKS))
+                    .forEach(p -> names.add(p.getFileName().toString()));
+        } catch (IOException ignored) {
+            return Set.of();
+        }
+        return names;
+    }
+
+    static ActionResponse write(
+            Path root,
+            String path,
+            String content,
+            boolean agentCaller,
+            boolean allowDraftInvalidJson) throws IOException {
         if (blocked(path)) return sensitive(path);
         Path file = regularFile(root, path);
+        if (agentCaller && !IgnitionResourceValidator.isAllowedAgentResourcePath(path)) {
+            return new ActionResponse(
+                    false,
+                    "Path is not an allowed Ignition resource path",
+                    "PATH_NOT_ALLOWED",
+                    null,
+                    false,
+                    List.of(),
+                    List.of(path));
+        }
         if (content == null) throw new IllegalArgumentException("Missing content");
         byte[] data = content.getBytes(UTF_8);
         checkSize(data.length);
-        if (!allowInvalidJson) {
-            var invalid = validateJson(path, content);
+
+        // Secret scanning is always enforced and cannot be bypassed.
+        var secrets = SecretContentScanner.scan(path, content);
+        if (!secrets.isEmpty()) {
+            return secretResponse(secrets, List.of(path));
+        }
+
+        if (!allowDraftInvalidJson) {
+            Set<String> siblings = listSiblingFileNames(file);
+            var invalid = validateContent(path, content, siblings);
             if (invalid != null) return invalid;
         }
+
         Files.createDirectories(file.getParent());
         Path tmp = Files.createTempFile(file.getParent(), ".git-studio-", ".tmp");
         try {
@@ -146,9 +230,20 @@ final class WorktreeFiles {
         return null;
     }
 
-    static ActionResponse delete(Path root, String path) throws IOException {
+    static ActionResponse delete(Path root, String path, boolean agentCaller) throws IOException {
         if (blocked(path)) return sensitive(path);
-        Files.deleteIfExists(regularFile(root, path));
+        Path file = regularFile(root, path);
+        if (agentCaller && !IgnitionResourceValidator.isAllowedAgentResourcePath(path)) {
+            return new ActionResponse(
+                    false,
+                    "Path is not an allowed Ignition resource path",
+                    "PATH_NOT_ALLOWED",
+                    null,
+                    false,
+                    List.of(),
+                    List.of(path));
+        }
+        Files.deleteIfExists(file);
         return null;
     }
 }

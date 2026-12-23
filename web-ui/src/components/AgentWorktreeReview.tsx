@@ -7,6 +7,7 @@ import {
   MergePreviewResult,
   PrLinkInfo,
   ValidationReport,
+  VisualPreviewCapture,
   WorktreeResourceInfo,
 } from "../types/git";
 import { copyToClipboard, formatRelativeTime, scopeLabel, shortSha } from "../utils/format";
@@ -92,6 +93,10 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
   const [diff, setDiff] = useState<DiffResponse | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+
+  const [visualPreviews, setVisualPreviews] = useState<VisualPreviewCapture[]>([]);
+  const [visualLoading, setVisualLoading] = useState(false);
+  const [previewRefreshTick, setPreviewRefreshTick] = useState(0);
 
   const [message, setMessage] = useState("");
   const [markReady, setMarkReady] = useState(true);
@@ -181,6 +186,43 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
   }, [repoId, wt.path, selected]);
 
   useEffect(() => loadDiff(), [loadDiff, refreshToken]);
+
+  const selectedIsPerspectiveView = useMemo(() => {
+    if (!selected) return false;
+    return (
+      selected.includes("com.inductiveautomation.perspective/views/") ||
+      selected.endsWith("/view.json")
+    );
+  }, [selected]);
+
+  useEffect(() => {
+    if (!selected || !selectedIsPerspectiveView) {
+      setVisualPreviews([]);
+      setVisualLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setVisualLoading(true);
+    const resourcePath = selected.endsWith("/view.json") ? selected : `${selected}/view.json`;
+    gitApi
+      .listVisualPreviews(repoId, wt.path, resourcePath)
+      .then((res) => {
+        if (!cancelled) setVisualPreviews(Array.isArray(res?.captures) ? res.captures : []);
+      })
+      .catch(() => {
+        if (!cancelled) setVisualPreviews([]);
+      })
+      .finally(() => {
+        if (!cancelled) setVisualLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repoId, wt.path, selected, selectedIsPerspectiveView, refreshToken, previewRefreshTick]);
+
+  const refreshPreviews = useCallback(() => {
+    setPreviewRefreshTick((n) => n + 1);
+  }, []);
 
   const selectedRes = all.find((r) => r.relativePath === selected) || null;
 
@@ -772,6 +814,13 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
             error={diffError}
             onRetry={() => loadDiff()}
             onLoadSemanticDiff={selected ? () => gitApi.getSemanticDiff({ repoId, path: selected, worktreePath: wt.path }) : undefined}
+            visualPreviews={visualPreviews}
+            visualLoading={visualLoading}
+            repoId={repoId}
+            worktreePath={wt.path}
+            currentHeadSha={wt.headSha}
+            onRefreshPreviews={refreshPreviews}
+            onToast={onToast}
             emptyMessage="Select a resource to diff it against the live Gateway."
             contextLabel="Diff vs live"
             headerActions={

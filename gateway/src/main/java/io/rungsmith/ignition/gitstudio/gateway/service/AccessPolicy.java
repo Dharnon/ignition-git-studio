@@ -6,7 +6,7 @@ import io.rungsmith.ignition.gitstudio.gateway.service.GitStudioService.CallerCo
 import java.util.*;
 
 /**
- * Deny-by-default central authorization matrix for Ignition Git Studio v0.4.1.
+ * Deny-by-default central authorization matrix for Ignition Git Studio v0.5.0.
  */
 public final class AccessPolicy {
     public enum PrincipalRole {
@@ -55,6 +55,10 @@ public final class AccessPolicy {
         m.put("agent.status", ALL_ROLES);
         m.put("agent.renewLease", ALL_ROLES);
         m.put("agent.mergePreview", ALL_ROLES);
+        m.put("agent.listPreviews", ALL_ROLES);
+        m.put("agent.previewImage", ALL_ROLES);
+        m.put("agent.uploadPreview", ALL_ROLES);
+        m.put("agent.deletePreview", ALL_ROLES);
         m.put("diff", ALL_ROLES);
         m.put("diff.semantic", ALL_ROLES);
 

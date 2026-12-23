@@ -32,13 +32,30 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewCapture;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewMetrics;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 import io.rungsmith.ignition.gitstudio.common.ignition.SemanticIgnitionDiff;
 import io.rungsmith.ignition.gitstudio.designer.client.GitStudioClient;
 
+import javax.imageio.ImageIO;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 
@@ -891,5 +908,262 @@ final class MockGitStudioClient implements GitStudioClient {
         return new PrLinkInfo(true, "gitlab", remote == null ? "origin" : remote, branch, baseBranch == null ? "main" : baseBranch,
             "https://gitlab.plant.example.com/ignition/demo/-/merge_requests/new?merge_request%5Bsource_branch%5D="
                 + branch.replace("/", "%2F") + "&merge_request%5Btarget_branch%5D=main", null);
+    }
+
+    // ------------------------------------------------------------------ v0.5: visual Perspective previews
+
+    private static final String PREVIEW_DESKTOP_ID = "a1b2c3d4e5f60718";
+    private static final String PREVIEW_MOBILE_ID = "b2c3d4e5f6071829";
+    private static final Map<String, String> SAMPLE_PREVIEW_PNGS = buildSamplePreviewPngs();
+    private volatile boolean visualPreviewsEnabled = true;
+    private volatile boolean visualPreviewStale = false;
+    private final List<String> deletedPreviews = new CopyOnWriteArrayList<>();
+
+    void setVisualPreviewsEnabled(boolean enabled) {
+        this.visualPreviewsEnabled = enabled;
+    }
+
+    void setVisualPreviewStale(boolean stale) {
+        this.visualPreviewStale = stale;
+    }
+
+    @Override
+    public VisualPreviewResponse listVisualPreviews(String repoId, String worktreePath, String resourcePath) {
+        calls.add("agent.listPreviews:" + (resourcePath == null ? "*" : resourcePath));
+        if (!visualPreviewsEnabled) {
+            return new VisualPreviewResponse(repoId, worktreePath, f3, List.of());
+        }
+        String norm = resourcePath == null ? "" : resourcePath.replace('\\', '/');
+        if (!norm.isEmpty() && !norm.endsWith("/view.json")) {
+            return new VisualPreviewResponse(repoId, worktreePath, f3, List.of());
+        }
+        String effectiveRes = norm.isEmpty()
+            ? "com.inductiveautomation.perspective/views/Dashboards/AlarmBanner/view.json"
+            : norm;
+        String viewPath = effectiveRes.contains("views/")
+            ? effectiveRes.substring(effectiveRes.indexOf("views/") + "views/".length()).replaceAll("/view\\.json$", "")
+            : "Dashboards/AlarmBanner";
+
+        List<VisualPreviewCapture> list = new ArrayList<>();
+        if (!deletedPreviews.contains(PREVIEW_DESKTOP_ID)) {
+            list.add(new VisualPreviewCapture(
+                PREVIEW_DESKTOP_ID,
+                viewPath,
+                effectiveRes,
+                "desktop",
+                visualPreviewStale ? m2 : f3,
+                m2,
+                visualPreviewStale,
+                "playwright-chromium",
+                NOW - 180,
+                "claude-agent",
+                true, true, true,
+                new VisualPreviewMetrics(960, 540, 0, 0, 0, 0.0, 412),
+                new VisualPreviewMetrics(960, 540, 0, 0, 0, 14.2, 386),
+                List.of(),
+                "Alarm banner KPI cards and Acknowledge all action"));
+        }
+        if (!deletedPreviews.contains(PREVIEW_MOBILE_ID)) {
+            list.add(new VisualPreviewCapture(
+                PREVIEW_MOBILE_ID,
+                viewPath,
+                effectiveRes,
+                "mobile",
+                visualPreviewStale ? m2 : f3,
+                m2,
+                visualPreviewStale,
+                "playwright-chromium",
+                NOW - 175,
+                "claude-agent",
+                true, true, true,
+                new VisualPreviewMetrics(390, 680, 0, 1, 0, 0.0, 344),
+                new VisualPreviewMetrics(390, 680, 0, 1, 12, 18.6, 331),
+                List.of(),
+                "Mobile reflow preview"));
+        }
+        return new VisualPreviewResponse(repoId, worktreePath, f3, list);
+    }
+
+    @Override
+    public VisualPreviewImageData getVisualPreviewImage(String repoId, String worktreePath, String captureId, String kind) {
+        calls.add("agent.previewImage:" + captureId + ":" + kind);
+        String key = captureId + ":" + kind;
+        String base64 = SAMPLE_PREVIEW_PNGS.getOrDefault(key, SAMPLE_PREVIEW_PNGS.get(PREVIEW_DESKTOP_ID + ":" + kind));
+        return new VisualPreviewImageData(captureId, kind, "image/png", base64);
+    }
+
+    @Override
+    public ActionResponse deleteVisualPreview(String repoId, String worktreePath, String captureId, String expectedHeadSha) {
+        calls.add("agent.deletePreview:" + (captureId == null ? "all" : captureId));
+        if (captureId == null || captureId.isBlank()) {
+            deletedPreviews.add(PREVIEW_DESKTOP_ID);
+            deletedPreviews.add(PREVIEW_MOBILE_ID);
+        } else {
+            deletedPreviews.add(captureId);
+        }
+        return ok(captureId, false);
+    }
+
+    private static Map<String, String> buildSamplePreviewPngs() {
+        Map<String, String> map = new LinkedHashMap<>();
+        BufferedImage desktopBefore = renderAlarmMock(960, 540, false, false);
+        BufferedImage desktopAfter = renderAlarmMock(960, 540, true, false);
+        BufferedImage desktopDiff = computePixelDiffImage(desktopBefore, desktopAfter);
+        map.put(PREVIEW_DESKTOP_ID + ":before", encodePng(desktopBefore));
+        map.put(PREVIEW_DESKTOP_ID + ":after", encodePng(desktopAfter));
+        map.put(PREVIEW_DESKTOP_ID + ":diff", encodePng(desktopDiff));
+
+        BufferedImage mobileBefore = renderAlarmMock(390, 680, false, true);
+        BufferedImage mobileAfter = renderAlarmMock(390, 680, true, true);
+        BufferedImage mobileDiff = computePixelDiffImage(mobileBefore, mobileAfter);
+        map.put(PREVIEW_MOBILE_ID + ":before", encodePng(mobileBefore));
+        map.put(PREVIEW_MOBILE_ID + ":after", encodePng(mobileAfter));
+        map.put(PREVIEW_MOBILE_ID + ":diff", encodePng(mobileDiff));
+        return map;
+    }
+
+    private static BufferedImage renderAlarmMock(int w, int h, boolean after, boolean mobile) {
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+
+        // background
+        g.setColor(new Color(0x161B1E));
+        g.fillRect(0, 0, w, h);
+
+        // top Ignition bar
+        g.setColor(new Color(0x21272A));
+        g.fillRect(0, 0, w, 46);
+        g.setColor(new Color(0x323A3E));
+        g.fillRect(0, 45, w, 1);
+        g.setColor(new Color(0xE9ECEE));
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 15));
+        g.drawString(after ? "Critical Alarms" : "Active Alarms", 18, 29);
+
+        if (after) {
+            // subtle live dot + Acknowledge all CTA
+            g.setColor(new Color(0x308CDA));
+            g.fill(new RoundRectangle2D.Float(w - 152, 10, 134, 26, 6, 6));
+            g.setColor(new Color(0xFFFFFF));
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+            g.drawString("Acknowledge all", w - 134, 27);
+        }
+
+        // KPI banner row
+        int pad = 18;
+        int cols = mobile ? 1 : 3;
+        int cardGap = 14;
+        int cardW = (w - pad * 2 - cardGap * (cols - 1)) / cols;
+        int cardH = after ? 96 : 84;
+        String[] titles = {"Critical unacked", "Active warnings", "Mean ack time"};
+        String[] values = after ? new String[] {"3", "11", "1m 42s"} : new String[] {"0", "11", "2m 18s"};
+        Color[] accents = {
+            after ? new Color(0xFF8986) : new Color(0xA7B0B5),
+            new Color(0xE9BD71),
+            new Color(0x72CA96)
+        };
+        int y = 68;
+        for (int i = 0; i < (mobile ? 2 : 3); i++) {
+            int cx = mobile ? pad : pad + i * (cardW + cardGap);
+            int cy = mobile ? y + i * (cardH + 12) : y;
+            g.setColor(after && i == 0 ? new Color(0x3B2326) : new Color(0x2B3135));
+            g.fill(new RoundRectangle2D.Float(cx, cy, cardW, cardH, 8, 8));
+            g.setColor(after && i == 0 ? new Color(0xFF8986) : new Color(0x41494D));
+            g.setStroke(new BasicStroke(1f));
+            g.draw(new RoundRectangle2D.Float(cx, cy, cardW, cardH, 8, 8));
+
+            g.setColor(new Color(0xA7B0B5));
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            g.drawString(titles[i], cx + 16, cy + 28);
+
+            g.setColor(accents[i]);
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, after ? 30 : 24));
+            g.drawString(values[i], cx + 16, cy + (after ? 68 : 60));
+
+            if (after && i == 0) {
+                g.setColor(new Color(0xA2D3FF));
+                g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
+                g.drawString("tag: CriticalCount", cx + cardW - 122, cy + 27);
+            }
+        }
+
+        // Alarm table skeleton
+        int ty = mobile ? y + 2 * (cardH + 12) + 20 : y + cardH + 24;
+        int th = h - ty - 24;
+        g.setColor(new Color(0x21272A));
+        g.fill(new RoundRectangle2D.Float(pad, ty, w - pad * 2, th, 8, 8));
+        g.setColor(new Color(0x323A3E));
+        g.draw(new RoundRectangle2D.Float(pad, ty, w - pad * 2, th, 8, 8));
+
+        int rowY = ty + 36;
+        g.setColor(new Color(0xA7B0B5));
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 11));
+        g.drawString("Source", pad + 16, ty + 23);
+        if (!mobile) {
+            g.drawString("State", pad + 320, ty + 23);
+            g.drawString("Priority", pad + 490, ty + 23);
+            g.drawString("Timestamp", pad + 640, ty + 23);
+        }
+        g.setColor(new Color(0x323A3E));
+        g.fillRect(pad, rowY - 4, w - pad * 2, 1);
+
+        String[] sources = {
+            "Line 2 / Boiler / OverTemp",
+            "Line 1 / Pump 4 / LowPressure",
+            "Utility / Chiller / FlowWarn",
+            "Packaging / Conveyor / JamClear",
+            "Tank Farm / Level 3 / HighWarn"
+        };
+        for (int r = 0; r < sources.length && rowY + 34 < ty + th; r++) {
+            if (after && r == 0) {
+                g.setColor(new Color(0x3B2326));
+                g.fillRect(pad + 1, rowY, w - pad * 2 - 2, 34);
+            }
+            g.setColor(new Color(0xE9ECEE));
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+            g.drawString(sources[r], pad + 16, rowY + 21);
+            if (!mobile) {
+                g.setColor(r < 2 ? new Color(0xFF8986) : new Color(0xE9BD71));
+                g.drawString(r < 2 ? "Active, Unacked" : "Active, Acked", pad + 320, rowY + 21);
+                g.setColor(new Color(0xA7B0B5));
+                g.drawString(r < 2 ? "Critical" : "Medium", pad + 490, rowY + 21);
+                g.drawString("09:42:1" + r, pad + 640, rowY + 21);
+            }
+            rowY += 40;
+        }
+        g.dispose();
+        return img;
+    }
+
+    private static BufferedImage computePixelDiffImage(BufferedImage before, BufferedImage after) {
+        int w = before.getWidth();
+        int h = before.getHeight();
+        BufferedImage diff = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int a = before.getRGB(x, y);
+                int b = after.getRGB(x, y);
+                if (a == b) {
+                    int r = ((b >> 16) & 0xFF) / 3;
+                    int gr = ((b >> 8) & 0xFF) / 3;
+                    int bl = (b & 0xFF) / 3;
+                    diff.setRGB(x, y, (0xFF << 24) | (r << 16) | (gr << 8) | bl);
+                } else {
+                    diff.setRGB(x, y, 0xFFFF5A6E);
+                }
+            }
+        }
+        return diff;
+    }
+
+    private static String encodePng(BufferedImage img) {
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ImageIO.write(img, "png", out);
+            return Base64.getEncoder().encodeToString(out.toByteArray());
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to encode mock PNG preview", ex);
+        }
     }
 }

@@ -1,19 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { DiffLine, DiffResponse, InlineSpan, SemanticChange, SemanticDiffResponse } from "../types/git";
+import { DiffLine, DiffResponse, InlineSpan, SemanticChange, SemanticDiffResponse, VisualPreviewCapture } from "../types/git";
 import { copyToClipboard, parseInlineSpans } from "../utils/format";
 import { tokenizeLine } from "../utils/syntaxHighlight";
-import { IconCheck, IconArrowRight, IconAlert, IconClose, IconCopy, IconFile, IconRefresh } from "./Icons";
+import { IconCheck, IconArrowRight, IconAlert, IconClose, IconCopy, IconEye, IconFile, IconRefresh } from "./Icons";
+import { PerspectiveVisualDiff } from "./PerspectiveVisualDiff";
 import { displayLabel, shortenShas } from "./shared";
 
-export type DiffMode = "semantic" | "split" | "unified";
+export type DiffMode = "visual" | "semantic" | "split" | "unified";
 
 const MODE_STORAGE_KEY = "igs-diff-mode";
 
-/** Explicit user choice, or null ("auto": Semantic for Ignition JSON with semantic changes, else Split). */
+/** Explicit user choice, or null ("auto": Visual for Perspective views with previews, Semantic for JSON with semantic changes, else Split). */
 function readStoredMode(): DiffMode | null {
   try {
     const v = window.localStorage.getItem(MODE_STORAGE_KEY);
-    return v === "unified" || v === "split" || v === "semantic" ? v : null;
+    return v === "visual" || v === "unified" || v === "split" || v === "semantic" ? v : null;
   } catch {
     return null;
   }
@@ -34,6 +35,20 @@ interface DiffViewerProps {
   semanticDiff?: SemanticDiffResponse | null;
   /** Loads the Ignition semantic diff for the current file; called once per JSON diff. */
   onLoadSemanticDiff?: () => Promise<SemanticDiffResponse>;
+  /** Visual preview captures uploaded for this Perspective view. */
+  visualPreviews?: VisualPreviewCapture[];
+  /** Whether visual preview metadata is currently loading. */
+  visualLoading?: boolean;
+  /** Repository id (used for preview image URLs and CLI capture hint). */
+  repoId?: string;
+  /** Worktree filesystem path (used for preview image URLs and CLI capture hint). */
+  worktreePath?: string;
+  /** Current HEAD commit SHA of the worktree (used to flag stale captures). */
+  currentHeadSha?: string;
+  /** Refresh callback for visual preview captures. */
+  onRefreshPreviews?: () => void;
+  /** Optional toast callback for copy feedback. */
+  onToast?: (tone: "success" | "warning" | "error" | "info", title: string, detail?: string) => void;
 }
 
 /* ---------------------------------------------------------------- */
@@ -278,6 +293,13 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   onRetry,
   semanticDiff,
   onLoadSemanticDiff,
+  visualPreviews,
+  visualLoading = false,
+  repoId,
+  worktreePath,
+  currentHeadSha,
+  onRefreshPreviews,
+  onToast,
 }) => {
   const [chosenMode, setChosenMode] = useState<DiffMode | null>(readStoredMode);
   const [copied, setCopied] = useState(false);
@@ -320,10 +342,29 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   }, [diff, isJson, hasProvidedSemantic]);
 
   const semantic = hasProvidedSemantic ? (semanticDiff as SemanticDiffResponse) : loadedSemantic;
+  const isPerspectiveView =
+    !!diff &&
+    !diff.binary &&
+    ((diff.path || "").endsWith("/view.json") ||
+      semantic?.resourceType === "PERSPECTIVE_VIEW" ||
+      semantic?.resourceType === "Perspective View");
+  const hasVisualPreviews = !!visualPreviews && visualPreviews.length > 0;
   const semanticUseful = !!semantic && semantic.supported && semantic.changes.length > 0;
-  const autoMode: DiffMode = semanticUseful ? "semantic" : "split";
+  const autoMode: DiffMode =
+    isPerspectiveView && hasVisualPreviews
+      ? "visual"
+      : semanticUseful
+      ? "semantic"
+      : "split";
   const requested = chosenMode ?? autoMode;
-  const mode: DiffMode = requested === "semantic" && !canSemantic ? "split" : requested;
+  const mode: DiffMode =
+    requested === "visual" && !isPerspectiveView
+      ? semanticUseful
+        ? "semantic"
+        : "split"
+      : requested === "semantic" && !canSemantic
+      ? "split"
+      : requested;
 
   useEffect(() => {
     if (!copied) return;
@@ -434,6 +475,19 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {headerActions}
           <div className="igs-segmented" role="group" aria-label="Diff layout">
+            {isPerspectiveView && (
+              <button
+                type="button"
+                className={`igs-segmented-btn ${mode === "visual" ? "is-active" : ""}`}
+                onClick={() => setMode("visual")}
+                aria-pressed={mode === "visual"}
+                title="Visual Perspective preview diff"
+              >
+                <IconEye size={12} />
+                Visual
+                {visualLoading && <IconRefresh size={10} className="igs-spin" />}
+              </button>
+            )}
             {canSemantic && (
               <button
                 type="button"
@@ -505,7 +559,21 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
         </div>
       )}
 
-      {mode === "semantic" ? (
+      {mode === "visual" && isPerspectiveView ? (
+        <div className="igs-diff-body igs-vdiff-body">
+          <PerspectiveVisualDiff
+            diff={diff}
+            captures={visualPreviews || []}
+            loading={visualLoading}
+            repoId={repoId}
+            worktreePath={worktreePath}
+            currentHeadSha={currentHeadSha}
+            semantic={semantic}
+            onRefresh={onRefreshPreviews}
+            onToast={onToast}
+          />
+        </div>
+      ) : mode === "semantic" ? (
         <div className="igs-diff-body">
           <SemanticPane semantic={semantic} loading={semLoading} error={semError} onShowText={() => setMode("split")} />
         </div>

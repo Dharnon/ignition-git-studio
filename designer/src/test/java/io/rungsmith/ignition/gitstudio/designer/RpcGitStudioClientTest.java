@@ -391,4 +391,37 @@ class RpcGitStudioClientTest {
         assertThrows(IllegalArgumentException.class, () -> c.validateWorktree("", "/wt/a"));
         assertThrows(IllegalArgumentException.class, () -> c.approveAgentWorktree(null, "/wt/a", "abc"));
     }
+
+    @Test
+    void v05VisualPreviewActionsUseExactContractsAndRequireRepoId() {
+        FakeRpc rpc = new FakeRpc();
+        RpcGitStudioClient c = new RpcGitStudioClient(() -> rpc);
+        String r = "project:Demo";
+
+        rpc.reply = "{\"repoId\":\"project:Demo\",\"worktreePath\":\"/wt/a\",\"currentHeadSha\":\"abc123\","
+            + "\"captures\":[{\"id\":\"a1b2c3d4e5f60718\",\"viewPath\":\"Dashboards/AlarmBanner\","
+            + "\"resourcePath\":\"com.inductiveautomation.perspective/views/Dashboards/AlarmBanner/view.json\","
+            + "\"viewport\":\"desktop\",\"headSha\":\"abc123\",\"baseSha\":\"def456\",\"stale\":false,"
+            + "\"renderer\":\"playwright-chromium\",\"hasBeforePng\":true,\"hasAfterPng\":true,\"hasDiffPng\":true}]}";
+        var resp = c.listVisualPreviews(r, "/wt/a", "com.inductiveautomation.perspective/views/Dashboards/AlarmBanner/view.json");
+        assertEquals(1, resp.captures().size());
+        assertEquals("desktop", resp.captures().get(0).viewport());
+        assertEquals(r, rpc.payloads.get("agent.listPreviews").get("repoId").getAsString());
+        assertEquals("/wt/a", rpc.payloads.get("agent.listPreviews").get("worktreePath").getAsString());
+
+        rpc.reply = "{\"id\":\"a1b2c3d4e5f60718\",\"kind\":\"after\",\"contentType\":\"image/png\",\"base64\":\"AAAA\"}";
+        var img = c.getVisualPreviewImage(r, "/wt/a", "a1b2c3d4e5f60718", "after");
+        assertEquals("after", img.kind());
+        assertEquals("AAAA", img.base64());
+        assertEquals("a1b2c3d4e5f60718", rpc.payloads.get("agent.previewImage").get("id").getAsString());
+
+        rpc.reply = "{\"ok\":true,\"message\":\"deleted\",\"code\":\"OK\"}";
+        assertTrue(c.deleteVisualPreview(r, "/wt/a", "a1b2c3d4e5f60718", "abc123").ok());
+        assertEquals("abc123", rpc.payloads.get("agent.deletePreview").get("expectedHeadSha").getAsString());
+
+        assertEquals(List.of("agent.listPreviews", "agent.previewImage", "agent.deletePreview"), rpc.actions);
+        assertThrows(IllegalArgumentException.class, () -> c.listVisualPreviews("", "/wt/a", null));
+        assertThrows(IllegalArgumentException.class, () -> c.getVisualPreviewImage(null, "/wt/a", "id", "before"));
+        assertThrows(IllegalArgumentException.class, () -> c.deleteVisualPreview("  ", "/wt/a", "id", null));
+    }
 }

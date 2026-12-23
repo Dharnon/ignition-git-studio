@@ -114,6 +114,10 @@ public final class PureJavaWorktreeManager {
         return List.copyOf(paths);
     }
 
+    public Path resolveWorktreeAdminDir(Path repo, Path tree) throws IOException {
+        return linked(repo, tree);
+    }
+
     public AgentWorktreeMeta readAgentMeta(Path repo, Path tree) throws IOException {
         Path file = linked(repo, tree).resolve("git-studio-agent.json");
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null;

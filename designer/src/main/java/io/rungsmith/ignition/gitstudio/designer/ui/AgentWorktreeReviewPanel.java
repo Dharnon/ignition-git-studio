@@ -8,11 +8,15 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewCapture;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 import io.rungsmith.ignition.gitstudio.designer.client.AsyncRunner;
 import io.rungsmith.ignition.gitstudio.designer.client.GitStudioException;
 
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
@@ -35,7 +39,13 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Agent Worktree Review: who is working on what, the Ignition resources they changed compared with the live
@@ -86,6 +96,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     private AgentWorktreeInfo info;
     private int diffGeneration;
+    private String lastPreviewWorktreePath;
+    private final Map<String, BufferedImage> previewImageCache = new LinkedHashMap<>();
 
     private static final String LEGACY_MODE_DISABLED_TIP =
         "Disabled by default in v0.4.1 \u2014 approve commit and merge instead";
@@ -207,8 +219,11 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         resPanel.add(resScroll, BorderLayout.CENTER);
         resPanel.setMinimumSize(new Dimension(320, 140));
         diffViewer.setMinimumSize(new Dimension(300, 140));
-        split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, resPanel, diffViewer, 0.38);
+        split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, resPanel, diffViewer, 0.34);
         add(split, BorderLayout.CENTER);
+
+        diffViewer.visualPanel().setOnRefresh(this::refreshVisualPreviews);
+        diffViewer.visualPanel().setOnCaptureSelected(this::loadPreviewImagesForCapture);
 
         showNothing();
         applyTheme();
@@ -222,6 +237,11 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         WorktreeResourceInfo previous = selectedResource();
         diffGeneration++; // Also invalidate pending requests when the new table is empty.
         this.info = newInfo;
+        String currentPath = worktreePath();
+        if (currentPath == null || !currentPath.equals(lastPreviewWorktreePath)) {
+            previewImageCache.clear();
+            lastPreviewWorktreePath = currentPath;
+        }
         if (newInfo == null) {
             showNothing();
             return;
@@ -416,16 +436,174 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         }
         final String repo = host.repoId();
         final int gen = ++diffGeneration;
+        final String previewResourcePath = normalizePerspectiveResourcePath(res.relativePath());
         diffViewer.showLoading(res.displayName());
         AsyncRunner.run(() -> host.client().diff(repo, res.relativePath(), false, null, path), d -> {
             if (gen == diffGeneration) {
                 diffViewer.showDiff(d);
+                if (previewResourcePath != null) {
+                    fetchVisualPreviews(repo, path, previewResourcePath, gen, false);
+                }
             }
         }, err -> {
             if (gen == diffGeneration) {
                 diffViewer.showError(res.displayName(), err.getMessage());
             }
         });
+    }
+
+    /** Clears cached PNGs and re-fetches visual previews for the selected Perspective view. */
+    public void refreshVisualPreviews() {
+        WorktreeResourceInfo res = selectedResource();
+        String wtPath = worktreePath();
+        if (res == null || wtPath == null) {
+            return;
+        }
+        String previewResourcePath = normalizePerspectiveResourcePath(res.relativePath());
+        if (previewResourcePath == null) {
+            return;
+        }
+        previewImageCache.clear();
+        diffViewer.visualPanel().clearImages();
+        fetchVisualPreviews(host.repoId(), wtPath, previewResourcePath, diffGeneration, true);
+    }
+
+    private void fetchVisualPreviews(String repo, String wtPath, String previewResourcePath, int gen, boolean keepMode) {
+        AsyncRunner.run(() -> {
+            try {
+                VisualPreviewResponse resp = host.client().listVisualPreviews(repo, wtPath, previewResourcePath);
+                return resp == null || resp.captures() == null ? List.<VisualPreviewCapture>of() : resp.captures();
+            } catch (RuntimeException ex) {
+                return List.<VisualPreviewCapture>of();
+            }
+        }, captures -> {
+            if (gen != diffGeneration) {
+                return;
+            }
+            if (keepMode) {
+                diffViewer.visualPanel().setCaptures(captures);
+            } else {
+                diffViewer.setVisualPreviews(captures);
+            }
+            VisualPreviewCapture active = diffViewer.visualPanel().getActiveCapture();
+            if (active != null) {
+                loadPreviewImagesForCapture(active, gen);
+            }
+        }, err -> {
+            if (gen == diffGeneration) {
+                if (keepMode) {
+                    diffViewer.visualPanel().setCaptures(List.of());
+                } else {
+                    diffViewer.setVisualPreviews(List.of());
+                }
+            }
+        });
+    }
+
+    private void loadPreviewImagesForCapture(VisualPreviewCapture capture) {
+        loadPreviewImagesForCapture(capture, diffGeneration);
+    }
+
+    private void loadPreviewImagesForCapture(VisualPreviewCapture capture, int gen) {
+        String wtPath = worktreePath();
+        if (capture == null || wtPath == null || capture.id() == null || capture.id().isBlank()) {
+            return;
+        }
+        final String repo = host.repoId();
+        final String captureId = capture.id();
+        final String headSha = capture.headSha() == null ? "" : capture.headSha();
+        final String keyBefore = cacheKey(captureId, headSha, "before");
+        final String keyAfter = cacheKey(captureId, headSha, "after");
+        final String keyDiff = cacheKey(captureId, headSha, "diff");
+
+        boolean allCached = (!capture.hasBeforePng() || previewImageCache.containsKey(keyBefore))
+            && (!capture.hasAfterPng() || previewImageCache.containsKey(keyAfter))
+            && (!capture.hasDiffPng() || previewImageCache.containsKey(keyDiff));
+        if (allCached) {
+            diffViewer.setVisualPreviewImages(
+                captureId,
+                capture.hasBeforePng() ? previewImageCache.get(keyBefore) : null,
+                capture.hasAfterPng() ? previewImageCache.get(keyAfter) : null,
+                capture.hasDiffPng() ? previewImageCache.get(keyDiff) : null);
+            return;
+        }
+
+        AsyncRunner.run(() -> new BufferedImage[] {
+            capture.hasBeforePng() ? fetchImage(repo, wtPath, captureId, "before", keyBefore) : null,
+            capture.hasAfterPng() ? fetchImage(repo, wtPath, captureId, "after", keyAfter) : null,
+            capture.hasDiffPng() ? fetchImage(repo, wtPath, captureId, "diff", keyDiff) : null
+        }, imgs -> {
+            if (gen != diffGeneration || imgs == null) {
+                return;
+            }
+            if (imgs[0] != null) previewImageCache.put(keyBefore, imgs[0]);
+            if (imgs[1] != null) previewImageCache.put(keyAfter, imgs[1]);
+            if (imgs[2] != null) previewImageCache.put(keyDiff, imgs[2]);
+            diffViewer.setVisualPreviewImages(captureId, imgs[0], imgs[1], imgs[2]);
+        }, err -> {
+            // fail silently to wireframe / placeholder state
+        });
+    }
+
+    private BufferedImage fetchImage(String repo, String wtPath, String captureId, String kind, String cacheKey) {
+        BufferedImage cached = previewImageCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            VisualPreviewImageData data = host.client().getVisualPreviewImage(repo, wtPath, captureId, kind);
+            return decodePreviewImage(data);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static BufferedImage decodePreviewImage(VisualPreviewImageData data) {
+        if (data == null || data.base64() == null || data.base64().isBlank()) {
+            return null;
+        }
+        try {
+            String raw = data.base64().strip();
+            int comma = raw.indexOf(',');
+            if (raw.startsWith("data:") && comma >= 0) {
+                raw = raw.substring(comma + 1);
+            }
+            byte[] bytes = Base64.getDecoder().decode(raw);
+            return ImageIO.read(new ByteArrayInputStream(bytes));
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String cacheKey(String captureId, String headSha, String kind) {
+        return captureId + ":" + headSha + ":" + kind;
+    }
+
+    /**
+     * Converts a worktree resource path (either a directory path or a {@code view.json} file path) into the
+     * canonical {@code com.inductiveautomation.perspective/views/.../view.json} path expected by the Gateway.
+     */
+    static String normalizePerspectiveResourcePath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return null;
+        }
+        String norm = rawPath.replace('\\', '/').strip();
+        String marker = "com.inductiveautomation.perspective/views/";
+        int idx = norm.toLowerCase(Locale.ROOT).indexOf(marker);
+        if (idx < 0) {
+            return null;
+        }
+        String tail = norm.substring(idx);
+        while (tail.endsWith("/")) {
+            tail = tail.substring(0, tail.length() - 1);
+        }
+        if (tail.length() <= marker.length()) {
+            return null;
+        }
+        if (tail.toLowerCase(Locale.ROOT).endsWith("/view.json")) {
+            return tail;
+        }
+        return tail + "/view.json";
     }
 
     public WorktreeResourceInfo selectedResource() {

@@ -20,6 +20,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 
@@ -253,6 +255,23 @@ public interface GitStudioClient {
     /** Compare / pull-request URL for a branch ({@code pr.link}). */
     default PrLinkInfo prLink(String repoId, String branch, String baseBranch, String remote) {
         return new PrLinkInfo(false, "unknown", remote, branch, baseBranch, null, "Pull-request links are not supported by this client");
+    }
+
+    // ------------------------------------------------------------------ v0.5: visual Perspective previews
+
+    /** Lists stored Perspective visual preview captures for an agent worktree ({@code agent.listPreviews}). */
+    default VisualPreviewResponse listVisualPreviews(String repoId, String worktreePath, String resourcePath) {
+        return new VisualPreviewResponse(repoId, worktreePath, null, List.of());
+    }
+
+    /** Downloads a single preview PNG ({@code before}, {@code after}, or {@code diff}) as base64 ({@code agent.previewImage}). */
+    default VisualPreviewImageData getVisualPreviewImage(String repoId, String worktreePath, String captureId, String kind) {
+        throw new GitStudioException("Visual preview images are not supported by this client");
+    }
+
+    /** Deletes one or all stored visual preview captures ({@code agent.deletePreview}). */
+    default ActionResponse deleteVisualPreview(String repoId, String worktreePath, String captureId, String expectedHeadSha) {
+        return unsupported();
     }
 
     private static ActionResponse unsupported() {

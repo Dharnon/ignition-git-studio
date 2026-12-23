@@ -357,6 +357,16 @@ class DesignerUiSnapshotTest {
         assertTrue(workspace.getReviewPanel().getDiffViewer().highlightedRowCount() > 0);
         snapshot("v2-agent-review-dark.png");
 
+        // v0.5 visual Perspective diff snapshot (1600x900)
+        assertTrue(workspace.getReviewPanel().selectResource("Dashboards/AlarmBanner"));
+        workspace.getReviewPanel().getDiffViewer().setMode(DiffViewerPanel.Mode.VISUAL);
+        BufferedImage v5 = OffscreenRender.render(workspace, 1600, 900);
+        Path v5File = OffscreenRender.save(v5, OUTPUT, "v5-visual-diff-dark.png");
+        assertTrue(Files.size(v5File) > 5_000, "v5-visual-diff-dark.png should not be tiny");
+        assertEquals(1600, v5.getWidth());
+        assertEquals(900, v5.getHeight());
+        assertTrue(OffscreenRender.distinctColors(v5) > 60, "v5 visual diff must have rich content");
+
         workspace.showView("changes");
         workspace.getChangesPanel().selectUnstagedFile(MockGitStudioClient.VIEW_OVERVIEW);
         snapshot("v2-changes-dark.png");

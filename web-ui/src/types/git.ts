@@ -449,6 +449,49 @@ export interface SemanticDiffResponse {
   changes: SemanticChange[];
 }
 
+/* ==================== v0.5: visual Perspective previews ==================== */
+
+export interface VisualPreviewMetrics {
+  width: number;
+  height: number;
+  consoleErrors: number;
+  qualityWarnings: number;
+  horizontalOverflowPx: number;
+  pixelDiffPercent: number;
+  renderTimeMs: number;
+}
+
+export interface VisualPreviewCapture {
+  id: string;
+  viewPath: string;
+  resourcePath: string;
+  viewport: string;
+  headSha: string;
+  baseSha: string | null;
+  stale: boolean;
+  renderer: string;
+  capturedEpochSeconds: number;
+  capturedBy: string;
+  hasBeforePng: boolean;
+  hasAfterPng: boolean;
+  hasDiffPng: boolean;
+  beforeMetrics: VisualPreviewMetrics | null;
+  afterMetrics: VisualPreviewMetrics | null;
+  consoleErrorSamples: string[];
+  note: string | null;
+  /** Optional inline URLs supplied only by standalone mockGateway mode. */
+  beforeImageUrl?: string;
+  afterImageUrl?: string;
+  diffImageUrl?: string;
+}
+
+export interface VisualPreviewResponse {
+  repoId: string;
+  worktreePath: string;
+  currentHeadSha: string;
+  captures: VisualPreviewCapture[];
+}
+
 export type PrProvider = "github" | "gitlab" | "bitbucket" | "azure" | "gitea" | "unknown" | string;
 
 export interface PrLinkInfo {

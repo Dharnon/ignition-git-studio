@@ -3433,3 +3433,504 @@
   gap: 6px;
   flex-shrink: 0;
 }
+
+/* ---------- Visual Perspective diff (v0.5.0) ---------- */
+
+.igs-root .igs-vdiff-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: auto;
+}
+
+.igs-root .igs-vdiff {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--igs-bg);
+}
+
+.igs-root .igs-vdiff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--igs-border-subtle);
+  background: var(--igs-bg-panel);
+  flex-shrink: 0;
+}
+
+.igs-root .igs-vdiff-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.igs-root .igs-vdiff-fallback-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: var(--igs-tint);
+  color: var(--igs-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.igs-root .igs-vdiff-stale {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--igs-border-subtle);
+  background: var(--igs-amber-soft);
+  color: var(--igs-amber);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.igs-root .igs-vdiff-stage {
+  flex: 1 1 auto;
+  min-height: 180px;
+  padding: 12px;
+  overflow: auto;
+}
+
+.igs-root .igs-vdiff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .igs-root .igs-vdiff-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.igs-root .igs-vdiff-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 8px;
+  background: var(--igs-bg-elevated);
+  border: 1px solid var(--igs-border-subtle);
+  overflow: hidden;
+}
+
+.igs-root .igs-vdiff-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--igs-border-subtle);
+  background: var(--igs-tint);
+}
+
+.igs-root .igs-vdiff-card-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--igs-text);
+}
+
+.igs-root .igs-vdiff-card-dim {
+  font-size: 11px;
+  color: var(--igs-text-dim);
+}
+
+.igs-root .igs-vdiff-img-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  background: var(--igs-bg-input);
+  min-height: 120px;
+}
+
+.igs-root .igs-vdiff-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 5px;
+}
+
+.igs-root .igs-vdiff-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--igs-text-dim);
+  font-size: 12px;
+}
+
+/* ---------- Curtain slider ---------- */
+
+.igs-root .igs-vdiff-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.igs-root .igs-vdiff-slider-frame {
+  position: relative;
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--igs-border-subtle);
+  background: var(--igs-bg-input);
+  overflow: hidden;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.igs-root .igs-vdiff-slider-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+
+.igs-root .igs-vdiff-slider-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.igs-root .igs-vdiff-slider-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--igs-accent);
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+
+.igs-root .igs-vdiff-slider-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--igs-accent);
+  color: var(--igs-on-accent);
+  box-shadow: var(--igs-shadow-md);
+}
+
+.igs-root .igs-vdiff-corner-label {
+  position: absolute;
+  top: 8px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(15, 20, 24, 0.78);
+  color: #f1f1f1;
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.igs-root .igs-vdiff-corner-label.is-left { left: 8px; }
+.igs-root .igs-vdiff-corner-label.is-right { right: 8px; }
+
+.igs-root .igs-vdiff-slider-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.igs-root .igs-vdiff-slider-end {
+  font-size: 11.5px;
+  color: var(--igs-text-muted);
+  white-space: nowrap;
+}
+
+.igs-root .igs-vdiff-range {
+  flex: 1;
+  accent-color: var(--igs-accent);
+  cursor: pointer;
+}
+
+/* ---------- Legend ---------- */
+
+.igs-root .igs-vdiff-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--igs-text-muted);
+}
+
+.igs-root .igs-vdiff-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--igs-text-muted);
+}
+
+.igs-root .igs-vdiff-swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.igs-root .igs-vdiff-swatch.is-added { background: var(--igs-success); }
+.igs-root .igs-vdiff-swatch.is-modified { background: var(--igs-amber); }
+.igs-root .igs-vdiff-swatch.is-removed { background: var(--igs-danger); }
+.igs-root .igs-vdiff-swatch.is-diff-pixel { background: #e5484d; }
+
+/* ---------- QA metrics strip ---------- */
+
+.igs-root .igs-vdiff-qa {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--igs-border-subtle);
+  background: var(--igs-bg-panel);
+  flex-shrink: 0;
+}
+
+.igs-root .igs-vdiff-qa-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.igs-root .igs-vdiff-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--igs-tint);
+  color: var(--igs-text-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.igs-root .igs-vdiff-metric.is-ok {
+  color: var(--igs-success);
+  background: var(--igs-success-soft);
+}
+
+.igs-root .igs-vdiff-metric.is-warn {
+  color: var(--igs-amber);
+  background: var(--igs-amber-soft);
+}
+
+.igs-root .igs-vdiff-metric.is-error {
+  color: var(--igs-danger);
+  background: var(--igs-danger-soft);
+}
+
+.igs-root .igs-vdiff-metric.is-btn {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.igs-root .igs-vdiff-metric.igs-dim {
+  color: var(--igs-text-dim);
+}
+
+.igs-root .igs-vdiff-qa-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--igs-text-dim);
+}
+
+.igs-root .igs-vdiff-note {
+  font-size: 11.5px;
+  color: var(--igs-text-muted);
+}
+
+.igs-root .igs-vdiff-errors {
+  margin: 2px 0 0;
+  padding: 8px 12px 8px 26px;
+  border-radius: 6px;
+  background: var(--igs-danger-soft);
+  color: var(--igs-danger);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ---------- Structural wireframe fallback ---------- */
+
+.igs-root .igs-vdiff-wireframe-wrap {
+  padding: 10px;
+  background: var(--igs-bg-input);
+  min-height: 140px;
+}
+
+.igs-root .igs-vdiff-node {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--igs-border-subtle);
+  background: var(--igs-bg-elevated);
+  min-width: 0;
+}
+
+.igs-root .igs-vdiff-node.is-button {
+  background: var(--igs-accent-soft);
+  border-color: rgba(48, 140, 218, 0.35);
+}
+
+.igs-root .igs-vdiff-node.is-embedded {
+  border-style: dashed;
+}
+
+.igs-root .igs-vdiff-node.is-diff-added {
+  background: var(--igs-success-soft);
+  border-color: rgba(113, 215, 172, 0.5);
+}
+
+.igs-root .igs-vdiff-node.is-diff-modified {
+  background: var(--igs-amber-soft);
+  border-color: rgba(245, 185, 99, 0.5);
+}
+
+.igs-root .igs-vdiff-node.is-diff-removed {
+  background: var(--igs-danger-soft);
+  border-color: rgba(255, 146, 146, 0.5);
+}
+
+.igs-root .igs-vdiff-node-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.igs-root .igs-vdiff-node-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--igs-text);
+}
+
+.igs-root .igs-vdiff-node-type {
+  font-size: 10.5px;
+  color: var(--igs-text-dim);
+}
+
+.igs-root .igs-vdiff-binding-chip {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--igs-accent-soft);
+  color: var(--igs-accent-text);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.igs-root .igs-vdiff-node-status {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.igs-root .igs-vdiff-node-status.is-diff-added {
+  color: var(--igs-success);
+}
+
+.igs-root .igs-vdiff-node-status.is-diff-modified {
+  color: var(--igs-amber);
+}
+
+.igs-root .igs-vdiff-node-status.is-diff-removed {
+  color: var(--igs-danger);
+}
+
+.igs-root .igs-vdiff-node-meta {
+  font-size: 11px;
+  color: var(--igs-text-muted);
+}
+
+.igs-root .igs-vdiff-node-empty {
+  padding: 8px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--igs-text-dim);
+}
+
+.igs-root .igs-vdiff-children {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+
+.igs-root .igs-vdiff-children.is-column {
+  flex-direction: column;
+}
+
+.igs-root .igs-vdiff-children.is-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.igs-root .igs-vdiff-children.is-coord {
+  position: relative;
+  display: block;
+  min-height: 160px;
+}
+
+.igs-root .igs-vdiff-table-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+
+.igs-root .igs-vdiff-table-skel span {
+  display: block;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--igs-tint);
+}
+
+.igs-root .igs-vdiff-fallback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--igs-border-subtle);
+  background: var(--igs-bg-panel);
+  flex-shrink: 0;
+}
+
+.igs-root .igs-vdiff-fallback-msg {
+  font-size: 11.5px;
+  color: var(--igs-text-muted);
+}

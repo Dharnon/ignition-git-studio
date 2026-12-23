@@ -97,6 +97,8 @@ class GitStudioV03SnapshotTest {
         workspace.getReviewPanel().diffSelectedResource();
         assertEquals("Dashboards/AlarmBanner", workspace.getReviewPanel().selectedResource().displayName());
         DiffViewerPanel viewer = workspace.getReviewPanel().getDiffViewer();
+        // v0.5 defaults to Visual when captures are present; switch to Semantic for the v4 semantic diff snapshot.
+        viewer.setMode(DiffViewerPanel.Mode.SEMANTIC);
         assertEquals(DiffViewerPanel.Mode.SEMANTIC, viewer.getMode());
         assertTrue(viewer.semanticView().count("ADDED") >= 1);
         assertTrue(viewer.semanticView().count("BINDING") >= 1);

@@ -205,7 +205,7 @@ class SecurityAuditV041Test {
         var overview = (OverviewResponse) service.execute("overview", new JsonObject(), agentA);
         assertTrue(overview.repos().stream().noneMatch(r -> r.id().equals("gateway-data")));
         var manifest = (AgentManifestResponse) service.execute("agent.manifest", new JsonObject(), agentA);
-        assertEquals("0.4.1", manifest.moduleVersion());
+        assertEquals("0.5.0", manifest.moduleVersion());
         assertFalse(manifest.repoIds().contains("gateway-data"));
 
         // Claim worktree A with reserved resource

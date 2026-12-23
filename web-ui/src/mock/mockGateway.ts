@@ -35,6 +35,8 @@ import type {
   StashEntry,
   StatusResponse,
   ValidationReport,
+  VisualPreviewCapture,
+  VisualPreviewResponse,
   WorktreeInfo,
   WorktreeResourceInfo,
 } from "../types/git";
@@ -1240,6 +1242,202 @@ interface MockWorld {
   designers: DesignerSessionInfo[];
   sshKeys: SshKeyInfo[];
   knownHosts: KnownHostEntry[];
+  visualPreviews: Record<string, VisualPreviewCapture[]>;
+}
+
+function svgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.trim())}`;
+}
+
+function makeMockBannerPreviews(wtPath: string, headSha: string, baseSha: string): VisualPreviewCapture[] {
+  const desktopBeforeSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="220" viewBox="0 0 1280 220">
+  <rect width="1280" height="220" fill="#161b20"/>
+  <rect x="20" y="20" width="1240" height="52" rx="8" fill="#1e252c" stroke="#2f3942" stroke-width="1"/>
+  <circle cx="46" cy="46" r="8" fill="#e5484d"/>
+  <text x="66" y="42" fill="#f1f1f1" font-family="Inter,Segoe UI,sans-serif" font-size="14" font-weight="600">Line 1 — Reactor Temperature High</text>
+  <text x="66" y="60" fill="#9ba6b2" font-family="Inter,Segoe UI,sans-serif" font-size="11.5">Active alarm banner · 52px compact layout · Severity: Critical</text>
+  <rect x="1102" y="31" width="140" height="30" rx="6" fill="#308cda"/>
+  <text x="1172" y="51" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="12.5" font-weight="600">Acknowledge</text>
+  <rect x="20" y="92" width="1240" height="108" rx="8" fill="#1c2228" stroke="#28313a" stroke-width="1"/>
+  <text x="40" y="122" fill="#8b97a4" font-family="Inter,Segoe UI,sans-serif" font-size="12" font-weight="600">Severity palette</text>
+  <rect x="40" y="138" width="140" height="40" rx="6" fill="#2b1b1d"/>
+  <circle cx="60" cy="158" r="6" fill="#e5484d"/>
+  <text x="74" y="162" fill="#f3b6b8" font-family="Inter,Segoe UI,sans-serif" font-size="12">Critical (#e5484d)</text>
+  <rect x="196" y="138" width="140" height="40" rx="6" fill="#2c2218"/>
+  <circle cx="216" cy="158" r="6" fill="#f76b15"/>
+  <text x="230" y="162" fill="#f7c8a6" font-family="Inter,Segoe UI,sans-serif" font-size="12">High (#f76b15)</text>
+  <rect x="352" y="138" width="150" height="40" rx="6" fill="#2b2618"/>
+  <circle cx="372" cy="158" r="6" fill="#ffc53d"/>
+  <text x="386" y="162" fill="#f8e1a2" font-family="Inter,Segoe UI,sans-serif" font-size="12">Medium (#ffc53d)</text>
+  <rect x="518" y="138" width="140" height="40" rx="6" fill="#1a2533"/>
+  <circle cx="538" cy="158" r="6" fill="#4c8dff"/>
+  <text x="552" y="162" fill="#b7d2ff" font-family="Inter,Segoe UI,sans-serif" font-size="12">Low (#4c8dff)</text>
+</svg>`;
+
+  const desktopAfterSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="220" viewBox="0 0 1280 220">
+  <rect width="1280" height="220" fill="#161b20"/>
+  <rect x="20" y="18" width="1240" height="62" rx="8" fill="#1f2730" stroke="#33414e" stroke-width="1"/>
+  <circle cx="46" cy="49" r="8" fill="#e5484d"/>
+  <text x="66" y="44" fill="#f1f1f1" font-family="Inter,Segoe UI,sans-serif" font-size="14" font-weight="600">Line 1 — Reactor Temperature High</text>
+  <text x="66" y="63" fill="#9ba6b2" font-family="Inter,Segoe UI,sans-serif" font-size="11.5">Active alarm banner · 56px KPI layout · Auto-refresh 5s</text>
+  <rect x="760" y="28" width="210" height="42" rx="6" fill="#271d20" stroke="#e5484d" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="776" y="46" fill="#ff9292" font-family="Inter,Segoe UI,sans-serif" font-size="10.5" font-weight="600">Critical active</text>
+  <text x="776" y="63" fill="#ffffff" font-family="JetBrains Mono,monospace" font-size="16" font-weight="700">4</text>
+  <text x="802" y="61" fill="#c0c0c0" font-family="Inter,Segoe UI,sans-serif" font-size="11">unacked</text>
+  <rect x="984" y="33" width="110" height="32" rx="6" fill="#2a333d"/>
+  <text x="1039" y="53" text-anchor="middle" fill="#e3e8ee" font-family="Inter,Segoe UI,sans-serif" font-size="12" font-weight="500">Shelve 15m</text>
+  <rect x="1104" y="33" width="138" height="32" rx="6" fill="#308cda"/>
+  <text x="1173" y="53" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="12.5" font-weight="600">Acknowledge (4)</text>
+  <rect x="20" y="96" width="1240" height="104" rx="8" fill="#1c2228" stroke="#28313a" stroke-width="1"/>
+  <text x="40" y="124" fill="#8b97a4" font-family="Inter,Segoe UI,sans-serif" font-size="12" font-weight="600">Severity palette</text>
+  <rect x="40" y="138" width="140" height="40" rx="6" fill="#2b1b1d"/>
+  <circle cx="60" cy="158" r="6" fill="#e5484d"/>
+  <text x="74" y="162" fill="#f3b6b8" font-family="Inter,Segoe UI,sans-serif" font-size="12">Critical (#e5484d)</text>
+  <rect x="196" y="138" width="140" height="40" rx="6" fill="#2c2218"/>
+  <circle cx="216" cy="158" r="6" fill="#f76b15"/>
+  <text x="230" y="162" fill="#f7c8a6" font-family="Inter,Segoe UI,sans-serif" font-size="12">High (#f76b15)</text>
+  <rect x="352" y="138" width="150" height="40" rx="6" fill="#2b2618"/>
+  <circle cx="372" cy="158" r="6" fill="#ffc53d"/>
+  <text x="386" y="162" fill="#f8e1a2" font-family="Inter,Segoe UI,sans-serif" font-size="12">Medium (#ffc53d)</text>
+  <rect x="518" y="138" width="140" height="40" rx="6" fill="#1a2533"/>
+  <circle cx="538" cy="158" r="6" fill="#3e9bff"/>
+  <text x="552" y="162" fill="#b7d2ff" font-family="Inter,Segoe UI,sans-serif" font-size="12">Low (#3e9bff)</text>
+  <rect x="684" y="138" width="220" height="40" rx="6" fill="#1d2b24" stroke="#71d7ac" stroke-opacity="0.35"/>
+  <text x="702" y="162" fill="#71d7ac" font-family="Inter,Segoe UI,sans-serif" font-size="12">Tag binding · CriticalActiveCount</text>
+</svg>`;
+
+  const desktopDiffSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="220" viewBox="0 0 1280 220">
+  <rect width="1280" height="220" fill="#111519"/>
+  <rect x="20" y="18" width="1240" height="62" rx="8" fill="#1c2228" opacity="0.5"/>
+  <rect x="20" y="96" width="1240" height="104" rx="8" fill="#1c2228" opacity="0.35"/>
+  <rect x="758" y="26" width="214" height="46" rx="6" fill="#e5484d" fill-opacity="0.55" stroke="#ff6b72" stroke-width="1.5"/>
+  <rect x="982" y="31" width="114" height="36" rx="6" fill="#e5484d" fill-opacity="0.48" stroke="#ff6b72" stroke-width="1"/>
+  <rect x="1102" y="31" width="142" height="36" rx="6" fill="#e5484d" fill-opacity="0.32" stroke="#ff6b72" stroke-width="1"/>
+  <rect x="62" y="51" width="320" height="16" rx="3" fill="#e5484d" fill-opacity="0.42"/>
+  <rect x="518" y="138" width="140" height="40" rx="6" fill="#e5484d" fill-opacity="0.28"/>
+  <rect x="684" y="138" width="220" height="40" rx="6" fill="#e5484d" fill-opacity="0.58" stroke="#ff6b72" stroke-width="1.5"/>
+</svg>`;
+
+  const mobileBeforeSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="240" viewBox="0 0 390 240">
+  <rect width="390" height="240" fill="#161b20"/>
+  <rect x="16" y="18" width="358" height="204" rx="10" fill="#1e252c" stroke="#2f3942" stroke-width="1"/>
+  <circle cx="38" cy="46" r="7" fill="#e5484d"/>
+  <text x="54" y="50" fill="#f1f1f1" font-family="Inter,Segoe UI,sans-serif" font-size="13.5" font-weight="600">Reactor Temp High</text>
+  <text x="30" y="76" fill="#9ba6b2" font-family="Inter,Segoe UI,sans-serif" font-size="11.5">Line 1 · Compact 52px alarm banner</text>
+  <rect x="30" y="160" width="330" height="40" rx="6" fill="#308cda"/>
+  <text x="195" y="185" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="13" font-weight="600">Acknowledge</text>
+</svg>`;
+
+  const mobileAfterSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="240" viewBox="0 0 390 240">
+  <rect width="390" height="240" fill="#161b20"/>
+  <rect x="16" y="18" width="358" height="204" rx="10" fill="#1f2730" stroke="#33414e" stroke-width="1"/>
+  <circle cx="38" cy="46" r="7" fill="#e5484d"/>
+  <text x="54" y="50" fill="#f1f1f1" font-family="Inter,Segoe UI,sans-serif" font-size="13.5" font-weight="600">Reactor Temp High</text>
+  <rect x="30" y="68" width="330" height="62" rx="6" fill="#271d20" stroke="#e5484d" stroke-opacity="0.45"/>
+  <text x="46" y="90" fill="#ff9292" font-family="Inter,Segoe UI,sans-serif" font-size="11" font-weight="600">Critical active</text>
+  <text x="46" y="114" fill="#ffffff" font-family="JetBrains Mono,monospace" font-size="20" font-weight="700">4</text>
+  <text x="72" y="112" fill="#c0c0c0" font-family="Inter,Segoe UI,sans-serif" font-size="11.5">unacknowledged alarms</text>
+  <rect x="30" y="156" width="128" height="40" rx="6" fill="#2a333d"/>
+  <text x="94" y="181" text-anchor="middle" fill="#e3e8ee" font-family="Inter,Segoe UI,sans-serif" font-size="12.5" font-weight="500">Shelve 15m</text>
+  <rect x="168" y="156" width="192" height="40" rx="6" fill="#308cda"/>
+  <text x="264" y="181" text-anchor="middle" fill="#ffffff" font-family="Inter,Segoe UI,sans-serif" font-size="13" font-weight="600">Acknowledge (4)</text>
+</svg>`;
+
+  const mobileDiffSvg = `
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="240" viewBox="0 0 390 240">
+  <rect width="390" height="240" fill="#111519"/>
+  <rect x="16" y="18" width="358" height="204" rx="10" fill="#1c2228" opacity="0.4"/>
+  <rect x="30" y="68" width="330" height="62" rx="6" fill="#e5484d" fill-opacity="0.58" stroke="#ff6b72" stroke-width="1.5"/>
+  <rect x="30" y="156" width="128" height="40" rx="6" fill="#e5484d" fill-opacity="0.48" stroke="#ff6b72" stroke-width="1"/>
+  <rect x="168" y="156" width="192" height="40" rx="6" fill="#e5484d" fill-opacity="0.32" stroke="#ff6b72" stroke-width="1"/>
+</svg>`;
+
+  const viewPath = "Alarms/AlarmBanner";
+  const resourcePath = `${PV}/Alarms/AlarmBanner/view.json`;
+
+  return [
+    {
+      id: "cap-banner-desktop",
+      viewPath,
+      resourcePath,
+      viewport: "desktop",
+      headSha,
+      baseSha,
+      stale: false,
+      renderer: "Chromium 131 (headless)",
+      capturedEpochSeconds: NOW - 18 * 60,
+      capturedBy: "claude-agent",
+      hasBeforePng: true,
+      hasAfterPng: true,
+      hasDiffPng: true,
+      beforeMetrics: {
+        width: 1280,
+        height: 220,
+        consoleErrors: 0,
+        qualityWarnings: 0,
+        horizontalOverflowPx: 0,
+        pixelDiffPercent: 0,
+        renderTimeMs: 142,
+      },
+      afterMetrics: {
+        width: 1280,
+        height: 220,
+        consoleErrors: 0,
+        qualityWarnings: 0,
+        horizontalOverflowPx: 0,
+        pixelDiffPercent: 14.6,
+        renderTimeMs: 128,
+      },
+      consoleErrorSamples: [],
+      note: `Captured for ${wtPath.split("/").pop()} — CriticalKpi card and Acknowledge count badge aligned cleanly.`,
+      beforeImageUrl: svgDataUrl(desktopBeforeSvg),
+      afterImageUrl: svgDataUrl(desktopAfterSvg),
+      diffImageUrl: svgDataUrl(desktopDiffSvg),
+    },
+    {
+      id: "cap-banner-mobile",
+      viewPath,
+      resourcePath,
+      viewport: "mobile",
+      headSha,
+      baseSha,
+      stale: false,
+      renderer: "Chromium 131 (headless)",
+      capturedEpochSeconds: NOW - 17 * 60,
+      capturedBy: "claude-agent",
+      hasBeforePng: true,
+      hasAfterPng: true,
+      hasDiffPng: true,
+      beforeMetrics: {
+        width: 390,
+        height: 240,
+        consoleErrors: 0,
+        qualityWarnings: 0,
+        horizontalOverflowPx: 0,
+        pixelDiffPercent: 0,
+        renderTimeMs: 109,
+      },
+      afterMetrics: {
+        width: 390,
+        height: 240,
+        consoleErrors: 0,
+        qualityWarnings: 1,
+        horizontalOverflowPx: 0,
+        pixelDiffPercent: 21.4,
+        renderTimeMs: 114,
+      },
+      consoleErrorSamples: [],
+      note: "Mobile check passed with zero horizontal overflow; 1 minor quality warning on simulated tag binding.",
+      beforeImageUrl: svgDataUrl(mobileBeforeSvg),
+      afterImageUrl: svgDataUrl(mobileAfterSvg),
+      diffImageUrl: svgDataUrl(mobileDiffSvg),
+    },
+  ];
 }
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1279,7 +1477,23 @@ const KNOWN_HOSTS: KnownHostEntry[] = [
 ];
 
 function createWorld(): MockWorld {
-  return { repos: [createGatewayRepo(), createUninitRepo()], designers: clone(DESIGNERS), sshKeys: clone(SSH_KEYS), knownHosts: clone(KNOWN_HOSTS) };
+  const gw = createGatewayRepo();
+  const visualPreviews: Record<string, VisualPreviewCapture[]> = {};
+  const bannerWt = gw.worktrees.find((w) => w.name === "claude-alarm-banner-kpi");
+  if (bannerWt) {
+    visualPreviews[`${gw.id}::${bannerWt.path}`] = makeMockBannerPreviews(
+      bannerWt.path,
+      bannerWt.headSha,
+      gw.branches.main || headSha(gw)
+    );
+  }
+  return {
+    repos: [gw, createUninitRepo()],
+    designers: clone(DESIGNERS),
+    sshKeys: clone(SSH_KEYS),
+    knownHosts: clone(KNOWN_HOSTS),
+    visualPreviews,
+  };
 }
 
 let world: MockWorld = createWorld();
@@ -2178,6 +2392,28 @@ function handleGet(path: string, q: Params): unknown {
 
   if (path === "/agent/worktrees") return r.worktrees.map((w) => agentInfo(r, w));
 
+  if (path === "/agent/worktree/previews") {
+    const wtPath = String(q.worktreePath || "");
+    const wt = r.worktrees.find((w) => w.path === wtPath);
+    const key = `${r.id}::${wtPath}`;
+    const raw = world.visualPreviews[key] || [];
+    const reqRes = String(q.resourcePath || "").replace(/\/view\.json$/, "");
+    const filtered = reqRes
+      ? raw.filter((c) => {
+          const capRes = (c.resourcePath || "").replace(/\/view\.json$/, "");
+          return capRes === reqRes || capRes.endsWith(reqRes) || c.viewPath === reqRes;
+        })
+      : raw;
+    const head = wt ? (wt.branch ? r.branches[wt.branch] || wt.headSha : wt.headSha) : "";
+    const resp: VisualPreviewResponse = {
+      repoId: r.id,
+      worktreePath: wtPath,
+      currentHeadSha: head,
+      captures: filtered.map((c) => ({ ...c, stale: !!head && !!c.headSha && c.headSha !== head })),
+    };
+    return resp;
+  }
+
   if (path === "/agent/worktree/validate") {
     const report: ValidationReport = { valid: true, issues: [] };
     return report;
@@ -2840,6 +3076,20 @@ function handlePost(path: string, b: Record<string, unknown>): ActionResponse | 
       if (!wt) return fail("Worktree not found");
       if (wt.agent) wt.agent.leaseExpiresEpochSeconds = Math.floor(Date.now() / 1000) + 7200;
       return ok(`Lease renewed for '${wt.name}'`);
+    }
+
+    case "/agent/worktree/preview/delete": {
+      const wtPath = str("worktreePath");
+      const key = `${r.id}::${wtPath}`;
+      const list = world.visualPreviews[key] || [];
+      const id = str("id");
+      if (id) {
+        const next = list.filter((c) => c.id !== id);
+        world.visualPreviews[key] = next;
+        return ok(`Deleted visual preview '${id}'`);
+      }
+      world.visualPreviews[key] = [];
+      return ok("Cleared visual previews for worktree");
     }
 
     case "/agent/worktree/approve": {

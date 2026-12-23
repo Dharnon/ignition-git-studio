@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CLI helper for Ignition Git Studio (v0.4.1).
+ * Zero-dependency CLI helper for Ignition Git Studio (v0.5.0).
  * Requires Node.js 22+. Works with any shell-capable AI agent without MCP setup.
  */
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const rawBase = (process.env.IGNITION_URL || 'http://127.0.0.1:8088').replace(/\/+$/, '');
@@ -13,7 +15,7 @@ const token = process.env.IGNITION_API_TOKEN || '';
 const defaultRepo = process.env.IGNITION_DEFAULT_REPO || '';
 const hostWorktreesDir = process.env.IGNITION_WORKTREES_HOST_DIR || '';
 
-const HELP = `Ignition Git Studio CLI v0.4.1 (zero-dependency, Node 22+)
+const HELP = `Ignition Git Studio CLI v0.5.0 (zero-dependency, Node 22+)
 
 Environment:
   IGNITION_URL                 Gateway base URL (default: http://127.0.0.1:8088)
@@ -68,6 +70,17 @@ Commands:
   promote --repo <id> --worktree <path> [--mode merge|import|switch] [--expected-sha <sha>]
           [--cleanup] [--force]
       Promote an approved worktree to live with backup ref and rollback (human RELEASER/ADMIN only).
+  previews --repo <id> --worktree <path> [--resource <viewResourcePath>]
+      List stored Perspective visual preview captures for a worktree.
+  upload-preview --repo <id> --worktree <path> --resource <viewResourcePath> --viewport <vp>
+                 [--before-file <png>] [--after-file <png>] [--diff-file <png>]
+                 [--before-metrics <json>] [--after-metrics <json>] [--console-errors <json>]
+                 [--expected-sha <sha>] [--base-sha <sha>] [--renderer <name>] [--note <text>]
+      Upload Perspective visual preview PNG captures and metrics (max 1.5 MiB/PNG, 4 MiB body).
+  delete-preview --repo <id> --worktree <path> [--id <captureId>] [--expected-sha <sha>]
+      Delete one or all visual preview captures for a worktree.
+  render-preview [git-studio-preview.mjs options...]
+      Delegate to tools/git-studio-preview.mjs to render Perspective before/after/diff PNGs.
 `;
 
 function redact(value) {
@@ -203,6 +216,27 @@ async function main() {
   }
 
   const command = argv[0];
+  if (command === 'render-preview') {
+    const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+    const candidates = [
+      path.resolve(scriptDir, '../../../../tools/git-studio-preview.mjs'),
+      path.resolve(process.cwd(), 'tools/git-studio-preview.mjs'),
+    ];
+    const previewScript = candidates.find((p) => existsSync(p));
+    if (!previewScript) {
+      fail('Could not locate tools/git-studio-preview.mjs. Run it directly with node.');
+    }
+    const child = spawn(process.execPath, [previewScript, ...argv.slice(1)], { stdio: 'inherit' });
+    await new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code && code !== 0) process.exit(code);
+        resolve();
+      });
+    });
+    return;
+  }
+
   let parsed;
   try {
     parsed = parseArgs({
@@ -238,6 +272,17 @@ async function main() {
         mode: { type: 'string' },
         cleanup: { type: 'boolean' },
         force: { type: 'boolean' },
+        resource: { type: 'string' },
+        viewport: { type: 'string' },
+        id: { type: 'string' },
+        'base-sha': { type: 'string' },
+        renderer: { type: 'string' },
+        'before-file': { type: 'string' },
+        'after-file': { type: 'string' },
+        'diff-file': { type: 'string' },
+        'before-metrics': { type: 'string' },
+        'after-metrics': { type: 'string' },
+        'console-errors': { type: 'string' },
       },
     });
   } catch (err) {
@@ -422,6 +467,66 @@ async function main() {
         cleanup: Boolean(v.cleanup),
         force: Boolean(v.force),
       });
+      break;
+    }
+    case 'previews': {
+      res = await apiRequest('GET', 'agent/worktree/previews', {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+        resourcePath: v.resource,
+      });
+      break;
+    }
+    case 'upload-preview': {
+      const fields = {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+        resourcePath: requireOpt(v, 'resource', '--resource'),
+        viewport: requireOpt(v, 'viewport', '--viewport'),
+      };
+      if (v['expected-sha']) fields.expectedHeadSha = v['expected-sha'];
+      if (v['base-sha']) fields.baseSha = v['base-sha'];
+      if (v.renderer) fields.renderer = v.renderer;
+      if (v.note) fields.note = v.note;
+      const readPngB64 = (filePath, label) => {
+        if (!filePath) return undefined;
+        try {
+          return readFileSync(filePath).toString('base64');
+        } catch (err) {
+          fail(`Cannot read ${label} PNG file: ${err.message}`);
+        }
+      };
+      const parseJsonOpt = (raw, flagName) => {
+        if (raw === undefined) return undefined;
+        try {
+          return JSON.parse(raw);
+        } catch (err) {
+          fail(`Invalid JSON for ${flagName}: ${err.message}`);
+        }
+      };
+      const beforeB64 = readPngB64(v['before-file'], 'before');
+      const afterB64 = readPngB64(v['after-file'], 'after');
+      const diffB64 = readPngB64(v['diff-file'], 'diff');
+      if (beforeB64) fields.beforePngBase64 = beforeB64;
+      if (afterB64) fields.afterPngBase64 = afterB64;
+      if (diffB64) fields.diffPngBase64 = diffB64;
+      const beforeMetrics = parseJsonOpt(v['before-metrics'], '--before-metrics');
+      const afterMetrics = parseJsonOpt(v['after-metrics'], '--after-metrics');
+      const consoleErrors = parseJsonOpt(v['console-errors'], '--console-errors');
+      if (beforeMetrics !== undefined) fields.beforeMetrics = beforeMetrics;
+      if (afterMetrics !== undefined) fields.afterMetrics = afterMetrics;
+      if (consoleErrors !== undefined) fields.consoleErrorSamples = consoleErrors;
+      res = await apiRequest('POST', 'agent/worktree/preview', fields);
+      break;
+    }
+    case 'delete-preview': {
+      const fields = {
+        repoId: requireRepo(v),
+        worktreePath: requireOpt(v, 'worktree', '--worktree'),
+      };
+      if (v.id) fields.id = v.id;
+      if (v['expected-sha']) fields.expectedHeadSha = v['expected-sha'];
+      res = await apiRequest('POST', 'agent/worktree/preview/delete', fields);
       break;
     }
     default:

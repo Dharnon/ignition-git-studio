@@ -6,7 +6,21 @@ const token = process.env.IGNITION_API_TOKEN;
 const defaultRepo = process.env.IGNITION_DEFAULT_REPO;
 const string = { type: 'string', minLength: 1 };
 const nonNegInt = { type: 'integer', minimum: 0 };
+const nonNegNum = { type: 'number', minimum: 0 };
 const flag = { type: 'boolean' };
+const visualPreviewMetrics = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    width: nonNegInt,
+    height: nonNegInt,
+    consoleErrors: nonNegInt,
+    qualityWarnings: nonNegInt,
+    horizontalOverflowPx: nonNegNum,
+    pixelDiffPercent: { type: 'number', minimum: 0, maximum: 100 },
+    renderTimeMs: nonNegNum,
+  },
+};
 const repo = { repoId: { ...string, description: 'Repository ID from manifest. Required (or set IGNITION_DEFAULT_REPO).' } };
 const worktree = { ...repo, worktreePath: { ...string, description: 'Absolute linked path returned by the Gateway.' } };
 const expectedHeadSha = { ...string, description: 'Optional optimistic concurrency guard matching current worktree HEAD SHA.' };
@@ -67,11 +81,76 @@ tool('semantic_diff', 'Explain changes to an Ignition JSON resource inside an ow
   'GET', 'diff/semantic', { ...worktree, path: string, staged: flag, commitSha: string }, ['worktreePath', 'path']);
 tool('conflicts', 'List unresolved merge paths and their base, ours, theirs and working content (reviewer/admin role required).',
   'GET', 'conflicts', repo);
+tool('list_visual_previews', 'List stored Perspective visual preview captures (before/after/diff metadata) for an owned worktree.',
+  'GET', 'agent/worktree/previews',
+  { ...worktree, resourcePath: { ...string, description: 'Optional Perspective view resourcePath filter.' } },
+  ['worktreePath']);
+tool('upload_visual_preview', 'Upload Perspective visual preview PNG captures (base64, max 1.5 MiB each, 4 MiB body) and render metrics for an owned worktree.',
+  'POST', 'agent/worktree/preview',
+  {
+    ...worktree,
+    resourcePath: { ...string, description: 'Perspective view path: com.inductiveautomation.perspective/views/.../view.json' },
+    viewport: { ...string, description: 'Viewport preset or dimensions (desktop, mobile, or WxH).' },
+    expectedHeadSha,
+    baseSha: string,
+    renderer: string,
+    note: string,
+    beforePngBase64: { type: 'string', minLength: 1 },
+    afterPngBase64: { type: 'string', minLength: 1 },
+    diffPngBase64: { type: 'string', minLength: 1 },
+    beforeMetrics: visualPreviewMetrics,
+    afterMetrics: visualPreviewMetrics,
+    consoleErrorSamples: { type: 'array', items: { type: 'string' } },
+  },
+  ['worktreePath', 'resourcePath', 'viewport']);
 
 function result(value, isError = false) {
   const text = JSON.stringify(value, (_, v) =>
     token && typeof v === 'string' ? v.replaceAll(token, '[redacted]') : v);
   return { content: [{ type: 'text', text }], isError };
+}
+
+function validateValue(key, value, spec) {
+  if (spec.type === 'integer') {
+    if (!Number.isInteger(value)
+        || (spec.minimum !== undefined && value < spec.minimum)
+        || (spec.maximum !== undefined && value > spec.maximum)) {
+      return 'Invalid ' + key;
+    }
+    return null;
+  }
+  if (spec.type === 'number') {
+    if (typeof value !== 'number' || !Number.isFinite(value)
+        || (spec.minimum !== undefined && value < spec.minimum)
+        || (spec.maximum !== undefined && value > spec.maximum)) {
+      return 'Invalid ' + key;
+    }
+    return null;
+  }
+  if (spec.type === 'array') {
+    const itemSpec = spec.items || { type: 'string', minLength: 1 };
+    if (!Array.isArray(value) || !value.every(item => validateValue(key, item, itemSpec) === null)) {
+      return 'Invalid ' + key;
+    }
+    return null;
+  }
+  if (spec.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Invalid ' + key;
+    if (spec.properties) {
+      for (const [subKey, subVal] of Object.entries(value)) {
+        if (!Object.hasOwn(spec.properties, subKey)) {
+          if (spec.additionalProperties === false) return 'Unknown tool argument: ' + key + '.' + subKey;
+          continue;
+        }
+        const err = validateValue(key + '.' + subKey, subVal, spec.properties[subKey]);
+        if (err) return err;
+      }
+    }
+    return null;
+  }
+  if (typeof value !== spec.type || (spec.minLength && !value.trim()) ||
+      (spec.enum && !spec.enum.includes(value))) return 'Invalid ' + key;
+  return null;
 }
 
 async function call(entry, args) {
@@ -87,23 +166,8 @@ async function call(entry, args) {
   if (schema.required.some(key => !Object.hasOwn(fields, key))) return result('Missing required tool argument', true);
   for (const [key, value] of Object.entries(fields)) {
     if (!Object.hasOwn(schema.properties, key)) return result('Unknown tool argument: ' + key, true);
-    const spec = schema.properties[key];
-    if (spec.type === 'integer') {
-      if (!Number.isInteger(value)
-          || (spec.minimum !== undefined && value < spec.minimum)
-          || (spec.maximum !== undefined && value > spec.maximum)) {
-        return result('Invalid ' + key, true);
-      }
-      continue;
-    }
-    if (spec.type === 'array') {
-      if (!Array.isArray(value) || !value.every(item => typeof item === 'string' && item.trim())) {
-        return result('Invalid ' + key, true);
-      }
-      continue;
-    }
-    if (typeof value !== spec.type || (spec.minLength && !value.trim()) ||
-        (spec.enum && !spec.enum.includes(value))) return result('Invalid ' + key, true);
+    const err = validateValue(key, value, schema.properties[key]);
+    if (err) return result(err, true);
   }
   try {
     const url = new URL(base + path);
@@ -149,7 +213,7 @@ async function handle(line) {
       response = {
         protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'ignition-git-studio', version: '0.4.1' },
+        serverInfo: { name: 'ignition-git-studio', version: '0.5.0' },
       };
       break;
     }

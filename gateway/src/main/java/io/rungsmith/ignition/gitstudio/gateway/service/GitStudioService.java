@@ -35,9 +35,22 @@ import java.util.concurrent.locks.*;
 
 public final class GitStudioService {
     private static final Logger LOG = LoggerFactory.getLogger(GitStudioService.class);
-    private static final String MODULE_VERSION = "0.4.1";
+    private static final String MODULE_VERSION = "0.5.0";
     private static final Set<String> SECURITY_AUDIT_CODES = Set.of(
             "RBAC_DENIED", "WORKTREE_OWNERSHIP_DENIED", "SELF_APPROVAL_DENIED", "SECRET_DETECTED");
+
+    public static final class PreviewAccessDeniedException extends SecurityException {
+        private final String code;
+
+        public PreviewAccessDeniedException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
+    }
 
     public record CallerContext(
             String actor,
@@ -68,7 +81,8 @@ public final class GitStudioService {
             "overview", "status", "graph", "commit.detail", "branches", "worktrees",
             "worktree.resources", "diff", "stashes", "remotes", "conflicts.list", "ssh.list",
             "ssh.knownHosts.list", "diff.semantic", "pr.link", "agent.manifest", "agent.worktrees",
-            "agent.listFiles", "agent.readFile", "agent.validate", "agent.mergePreview");
+            "agent.listFiles", "agent.readFile", "agent.validate", "agent.mergePreview",
+            "agent.listPreviews", "agent.previewImage");
 
     public static final Set<String> WRITE_ACTIONS = Set.of(
             "repo.init", "stage", "unstage", "discard", "commit", "branch.create", "branch.checkout",
@@ -79,7 +93,7 @@ public final class GitStudioService {
             "conflicts.resolve", "conflicts.complete", "conflicts.abort", "ssh.generate", "ssh.import",
             "ssh.delete", "ssh.knownHosts.add", "ssh.knownHosts.remove", "agent.claim", "agent.status",
             "agent.renewLease", "agent.commit", "agent.approve", "agent.promote", "agent.writeFile",
-            "agent.deleteFile");
+            "agent.deleteFile", "agent.uploadPreview", "agent.deletePreview");
 
     public static final Map<String, String> AGENT_ROUTES;
 
@@ -95,6 +109,10 @@ public final class GitStudioService {
         routes.put("agent.validate", "/api/agent/worktree/validate");
         routes.put("agent.mergePreview", "/api/agent/worktree/merge-preview");
         routes.put("agent.renewLease", "/api/agent/worktree/renew-lease");
+        routes.put("agent.listPreviews", "/api/agent/worktree/previews");
+        routes.put("agent.previewImage", "/api/agent/worktree/preview-image-data");
+        routes.put("agent.uploadPreview", "/api/agent/worktree/preview");
+        routes.put("agent.deletePreview", "/api/agent/worktree/preview/delete");
         routes.put("agent.status", "/api/agent/worktree/status");
         routes.put("agent.commit", "/api/agent/worktree/commit");
         routes.put("agent.approve", "/api/agent/worktree/approve");
@@ -121,6 +139,58 @@ public final class GitStudioService {
     public void recordSecurityAudit(
             String actor, String actorHost, int scope, String action, String repoId, String code) {
         guard.recordAudit(actor, actorHost, scope, action, repoId, code, false, true);
+    }
+
+    public byte[] readPreviewImageBytes(
+            String repoId, String worktreePath, String captureId, String kind, CallerContext caller)
+            throws Exception {
+        String auditActor = caller == null ? "anonymous" : Objects.toString(caller.actor(), "anonymous");
+        String auditHost = caller == null ? "" : Objects.toString(caller.actorHost(), "");
+        int auditScope = caller == null ? ApplicationScope.GATEWAY : caller.scope();
+        AccessPolicy.Decision decision = AccessPolicy.authorize(caller, "agent.previewImage");
+        if (!decision.allowed()) {
+            recordSecurityAudit(auditActor, auditHost, auditScope, "agent.previewImage",
+                    Objects.requireNonNullElse(repoId, GATEWAY_DATA_REPO_ID), "RBAC_DENIED");
+            throw new PreviewAccessDeniedException("RBAC_DENIED", decision.reason());
+        }
+        if (repoId == null || repoId.isBlank()) {
+            throw new IllegalArgumentException("Missing required repoId");
+        }
+        Path repo = repos().get(repoId);
+        if (repo == null) {
+            throw new IllegalArgumentException("Unknown repository");
+        }
+        boolean agentOnly = decision.agentOnly();
+        if (agentOnly && !AccessPolicy.isAgentAllowedRepo(repoId)) {
+            recordSecurityAudit(auditActor, auditHost, auditScope, "agent.previewImage",
+                    repoId, "RBAC_DENIED");
+            throw new PreviewAccessDeniedException(
+                    "RBAC_DENIED", "Agent is not authorized to access repository " + repoId);
+        }
+        String validId = WorktreePreviewStore.validateCaptureId(captureId);
+        String validKind = WorktreePreviewStore.validateKind(kind);
+
+        JsonObject wtJson = new JsonObject();
+        wtJson.addProperty("worktreePath", required(worktreePath));
+        Args wtArgs = new Args(wtJson);
+
+        var lock = locks.computeIfAbsent(repoId, k -> new ReentrantReadWriteLock()).readLock();
+        lock.lock();
+        try {
+            validate(repo);
+            WorktreeInfo wt = worktree(repo, wtArgs);
+            Path wtPath = Path.of(wt.path());
+            ActionResponse denied = checkOwnership(caller, metadata(repo, wtPath, null), agentOnly);
+            if (denied != null) {
+                recordSecurityAudit(auditActor, auditHost, auditScope, "agent.previewImage",
+                        repoId, denied.code());
+                throw new PreviewAccessDeniedException(denied.code(), denied.message());
+            }
+            Path adminDir = trees.resolveWorktreeAdminDir(repo, wtPath);
+            return WorktreePreviewStore.readImageBytes(adminDir, validId, validKind);
+        } finally {
+            lock.unlock();
+        }
     }
 
     private record Args(JsonObject j) {
@@ -152,6 +222,22 @@ public final class GitStudioService {
                 }
             }
             return List.copyOf(out);
+        }
+
+        List<String> rawStringList(String key) {
+            if (!j.has(key) || j.get(key).isJsonNull() || !j.get(key).isJsonArray()) return List.of();
+            List<String> out = new ArrayList<>();
+            for (JsonElement el : j.getAsJsonArray(key)) {
+                if (el != null && el.isJsonPrimitive() && !el.getAsString().isBlank()) {
+                    out.add(el.getAsString());
+                }
+            }
+            return List.copyOf(out);
+        }
+
+        VisualPreviewMetrics metrics(String key) {
+            if (!j.has(key) || j.get(key).isJsonNull() || !j.get(key).isJsonObject()) return null;
+            return GitJson.fromJson(j.get(key).toString(), VisualPreviewMetrics.class);
         }
     }
 
@@ -388,6 +474,9 @@ public final class GitStudioService {
             var paths = ex.conflictedPaths();
             return new ActionResponse(false, ex.getMessage(), "MERGE_CONFLICT",
                     String.join(", ", paths), false, List.of(), paths);
+        } catch (WorktreePreviewStore.InvalidPreviewImageException ex) {
+            return new ActionResponse(false, safeMessage(ex), "INVALID_PREVIEW_IMAGE",
+                    null, false, List.of(), List.of());
         } catch (IllegalArgumentException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -1180,6 +1269,83 @@ public final class GitStudioService {
                 var wts = e.listWorktrees(p);
                 var metas = allMetas(p, wts, liveStatus.branch());
                 return trees.mergePreview(p, root, wts, metas);
+            }
+            case "agent.listPreviews": {
+                var wt = worktree(p, a);
+                Path root = Path.of(wt.path());
+                var meta = metadata(p, root, null);
+                ActionResponse denied = checkOwnership(caller, meta, agentOnly);
+                if (denied != null) return denied;
+                Path adminDir = trees.resolveWorktreeAdminDir(p, root);
+                var captures = WorktreePreviewStore.list(adminDir, wt.headSha(), a.s("resourcePath", "path"));
+                return new VisualPreviewResponse(id, wt.path(), wt.headSha(), captures);
+            }
+            case "agent.previewImage": {
+                var wt = worktree(p, a);
+                Path root = Path.of(wt.path());
+                var meta = metadata(p, root, null);
+                ActionResponse denied = checkOwnership(caller, meta, agentOnly);
+                if (denied != null) return denied;
+                String captureId = WorktreePreviewStore.validateCaptureId(required(a.s("id", "captureId")));
+                String kind = WorktreePreviewStore.validateKind(required(a.s("kind")));
+                Path adminDir = trees.resolveWorktreeAdminDir(p, root);
+                byte[] img = WorktreePreviewStore.readImageBytes(adminDir, captureId, kind);
+                if (img == null) {
+                    return new ActionResponse(false, "Preview image not found", "NOT_FOUND",
+                            captureId, false, List.of(), List.of());
+                }
+                return new VisualPreviewImageData(
+                        captureId, kind, "image/png", Base64.getEncoder().encodeToString(img));
+            }
+            case "agent.uploadPreview": {
+                var wt = worktree(p, a);
+                Path root = Path.of(wt.path());
+                var meta = metadata(p, root, null);
+                ActionResponse denied = checkOwnership(caller, meta, agentOnly);
+                if (denied != null) return denied;
+                ActionResponse expired = checkLease(meta, agentOnly);
+                if (expired != null) return expired;
+                ActionResponse stale = checkExpectedHeadSha(wt, a);
+                if (stale != null) return stale;
+                Path adminDir = trees.resolveWorktreeAdminDir(p, root);
+                String baseSha = Objects.requireNonNullElse(a.s("baseSha"), meta.baseSha());
+                VisualPreviewCapture capture = WorktreePreviewStore.save(
+                        adminDir,
+                        required(a.s("resourcePath", "path")),
+                        required(a.s("viewport")),
+                        wt.headSha(),
+                        baseSha,
+                        a.s("renderer"),
+                        caller.actor(),
+                        a.raw("beforePngBase64"),
+                        a.raw("afterPngBase64"),
+                        a.raw("diffPngBase64"),
+                        a.metrics("beforeMetrics"),
+                        a.metrics("afterMetrics"),
+                        a.rawStringList("consoleErrorSamples"),
+                        a.raw("note"));
+                detail = capture.id();
+                guard.notifyDesigners();
+                break;
+            }
+            case "agent.deletePreview": {
+                var wt = worktree(p, a);
+                Path root = Path.of(wt.path());
+                var meta = metadata(p, root, null);
+                ActionResponse denied = checkOwnership(caller, meta, agentOnly);
+                if (denied != null) return denied;
+                ActionResponse expired = checkLease(meta, agentOnly);
+                if (expired != null) return expired;
+                ActionResponse stale = checkExpectedHeadSha(wt, a);
+                if (stale != null) return stale;
+                Path adminDir = trees.resolveWorktreeAdminDir(p, root);
+                String captureId = a.s("id", "captureId");
+                boolean deleted = WorktreePreviewStore.delete(adminDir, captureId);
+                detail = captureId;
+                guard.notifyDesigners();
+                return new ActionResponse(true,
+                        deleted ? "Preview deleted" : "No previews deleted",
+                        "OK", detail, false, List.of(), List.of());
             }
             case "agent.claim":
                 return claim(p, id, a, caller);

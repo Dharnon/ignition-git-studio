@@ -8,6 +8,11 @@ build/
 *.p7b
 *.jks
 *.key
+*.pem
+*.crt
+*.pfx
+*.cer
+signing/
 .idea/
 *.iml
 .vscode/

@@ -42,6 +42,12 @@ export {
   ArrowSquareOutIcon as IconExternal,
   GitPullRequestIcon as IconPullRequest,
   ArrowRightIcon as IconArrowRight,
+  EyeIcon as IconEye,
+  DesktopIcon as IconDesktop,
+  DeviceMobileIcon as IconMobile,
+  ColumnsIcon as IconColumns,
+  SlidersHorizontalIcon as IconSliders,
+  ImageIcon as IconImage,
 } from "@phosphor-icons/react";
 
 export const IconSidebar = ({ size = 16, collapsed = false }) => (

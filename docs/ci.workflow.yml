@@ -77,7 +77,7 @@ jobs:
               names = zf.namelist()
               assert "module.xml" in names, "module.xml missing from .modl"
               module_xml = zf.read("module.xml").decode("utf-8")
-              assert "<version>0.4.1</version>" in module_xml, f"module.xml does not contain version 0.4.1:\n{module_xml}"
+              assert "<version>0.5.0</version>" in module_xml, f"module.xml does not contain version 0.5.0:\n{module_xml}"
 
               for name in names:
                   base = name.rsplit("/", 1)[-1].lower()

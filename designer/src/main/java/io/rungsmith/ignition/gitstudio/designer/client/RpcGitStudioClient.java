@@ -26,6 +26,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 
@@ -549,6 +551,26 @@ public final class RpcGitStudioClient implements GitStudioClient {
     public PrLinkInfo prLink(String repoId, String branch, String baseBranch, String remote) {
         return read("pr.link", args(repoId, "branch", blankToNull(branch), "baseBranch", blankToNull(baseBranch),
             "remote", blankToNull(remote)), PrLinkInfo.class);
+    }
+
+    // ------------------------------------------------------------------ v0.5: visual Perspective previews
+
+    @Override
+    public VisualPreviewResponse listVisualPreviews(String repoId, String worktreePath, String resourcePath) {
+        return read("agent.listPreviews", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "resourcePath", blankToNull(resourcePath)), VisualPreviewResponse.class);
+    }
+
+    @Override
+    public VisualPreviewImageData getVisualPreviewImage(String repoId, String worktreePath, String captureId, String kind) {
+        return read("agent.previewImage", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "id", captureId, "kind", kind), VisualPreviewImageData.class);
+    }
+
+    @Override
+    public ActionResponse deleteVisualPreview(String repoId, String worktreePath, String captureId, String expectedHeadSha) {
+        return act("agent.deletePreview", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "id", blankToNull(captureId), "expectedHeadSha", blankToNull(expectedHeadSha)));
     }
 
     private static String blankToNull(String value) {

@@ -412,4 +412,48 @@ public final class GitModels {
         String compareUrl,
         String notes
     ) {}
+
+    public record VisualPreviewMetrics(
+        int width,
+        int height,
+        int consoleErrors,
+        int qualityWarnings,
+        int horizontalOverflowPx,
+        double pixelDiffPercent,
+        long renderTimeMs
+    ) {}
+
+    public record VisualPreviewCapture(
+        String id,
+        String viewPath,
+        String resourcePath,
+        String viewport,
+        String headSha,
+        String baseSha,
+        boolean stale,
+        String renderer,
+        long capturedEpochSeconds,
+        String capturedBy,
+        boolean hasBeforePng,
+        boolean hasAfterPng,
+        boolean hasDiffPng,
+        VisualPreviewMetrics beforeMetrics,
+        VisualPreviewMetrics afterMetrics,
+        List<String> consoleErrorSamples,
+        String note
+    ) {}
+
+    public record VisualPreviewResponse(
+        String repoId,
+        String worktreePath,
+        String currentHeadSha,
+        List<VisualPreviewCapture> captures
+    ) {}
+
+    public record VisualPreviewImageData(
+        String id,
+        String kind,
+        String contentType,
+        String base64
+    ) {}
 }

@@ -1,4 +1,4 @@
-# Ignition Git Studio v0.4.1 — MCP, REST API & Security Reference
+# Ignition Git Studio v0.5.0 — MCP, REST API & Security Reference
 
 Detailed reference for the [`ignition-git-studio`](../SKILL.md) skill.
 
@@ -24,7 +24,7 @@ Requires Node.js 22+ (zero `npm install`).
 }
 ```
 
-### The 16 MCP Tools (`git-studio-mcp.mjs` v0.4.1)
+### The 18 MCP Tools (`git-studio-mcp.mjs` v0.5.0)
 
 `promote_worktree`, `allowInvalidJson`, `forceSensitive`, and `force` are intentionally **removed**
 from MCP agent tools. `repoId` is required on every repo-scoped call (either passed explicitly or
@@ -48,6 +48,8 @@ provided via `IGNITION_DEFAULT_REPO`).
 | `ignition_git_diff_worktree` | `GET /diff` | `worktreePath*`, `path*`, `repoId` |
 | `ignition_git_semantic_diff` | `GET /diff/semantic` | `worktreePath*`, `path*`, `repoId`, `staged`, `commitSha` |
 | `ignition_git_conflicts` | `GET /conflicts` | `repoId` (`REVIEWER`/`RELEASER`/`ADMIN` required) |
+| `ignition_git_list_visual_previews` | `GET /agent/worktree/previews` | `worktreePath*`, `repoId`, `resourcePath` |
+| `ignition_git_upload_visual_preview` | `POST /agent/worktree/preview` | `worktreePath*`, `resourcePath*`, `viewport*`, `repoId`, `expectedHeadSha`, `baseSha`, `renderer`, `note`, `beforePngBase64`, `afterPngBase64`, `diffPngBase64`, `beforeMetrics`, `afterMetrics`, `consoleErrorSamples` |
 
 ---
 
@@ -65,13 +67,17 @@ Minimum safe Gateway runtime: **Ignition 8.3.11+** (`CVE-2026-114938` / Java4She
 | `RELEASER` | Verified human session matching `releaserRoles` / `releaserActors` / legacy `promoteActors` | Live mutations, `agent.promote` (exact approved `approvedSha`), branch/merge/stash/remote ops, `rescan` |
 | `ADMIN` | Verified human session matching `adminRoles` / `adminActors` (or default when no allowlist property is set) | Implies `RELEASER` + `REVIEWER`, plus `repo.init`, low-level `worktree.*`, `remote.add`/`remove`, `ssh.*`, `ssh.knownHosts.*` |
 
-### Key New v0.4.1 Routes
+### Key v0.4.1 / v0.5.0 Routes
 
 | Method & Path | Role | Notes |
 |---|---|---|
 | `GET /agent/worktree/validate` | `AGENT`+ | Validates changed Ignition JSON/resource files & scans for secrets |
 | `GET /agent/worktree/merge-preview` | `AGENT`+ | Pure in-core JGit 3-way merge preview + sibling overlaps (zero live writes) |
 | `POST /agent/worktree/renew-lease` | `AGENT`+ | Extends `leaseExpiresEpochSeconds` for owned worktree |
+| `GET /agent/worktree/previews` | `AGENT`+ | Lists stored visual preview captures for an owned worktree (optional `resourcePath`) |
+| `POST /agent/worktree/preview` | `AGENT`+ | Uploads before/after/diff PNGs + render metrics (max 4 MiB body, 1.5 MiB/PNG) |
+| `POST /agent/worktree/preview/delete` | `AGENT`+ | Deletes one capture (`id`) or all captures for a worktree |
+| `GET /agent/worktree/preview-image` | `AGENT`+ | Fetches binary `image/png` (`kind=before\|after\|diff`) for a capture `id` |
 | `POST /agent/worktree/approve` | `REVIEWER`/`ADMIN` | SHA-binds approval after validation, secret scan, and clean merge preview |
 | `GET /ssh/known-hosts` | `ADMIN` | Lists trusted SSH host keys and SHA-256 fingerprints |
 | `POST /ssh/known-hosts/add` | `ADMIN` | Validates & atomically pins an SSH host key (`StrictHostKeyChecking=yes`) |
@@ -79,8 +85,29 @@ Minimum safe Gateway runtime: **Ignition 8.3.11+** (`CVE-2026-114938` / Java4She
 
 ### Request Body Size Limits
 
+- `4 MiB` for `agent/worktree/preview` (`1.5 MiB` max per decoded PNG)
 - `768 KiB` for `agent.writeFile`, `conflicts.resolve`, `ssh.import`
 - `64 KiB` for all other `POST` endpoints (`HTTP 413 PAYLOAD_TOO_LARGE` if exceeded)
+
+### Visual Preview Runner (`tools/git-studio-preview.mjs`)
+
+Pure Node.js 22+ script using headless Chromium over CDP and `tools/png-diff.mjs` (zero npm deps):
+
+```bash
+node tools/git-studio-preview.mjs \
+  --url http://127.0.0.1:8088 \
+  --repo project:PlantSCADA \
+  --worktree /path/to/worktree \
+  --viewports desktop,mobile \
+  --sandbox-container ignition-sandbox
+```
+
+- Supports `--sandbox-projects-dir`, `--sandbox-container` (default container user, never `-u 0`),
+  or disposable `--docker-image <tag>` (removed in `finally`).
+- Computes pixel diffs with `diffPngBuffers` (dim grayscale unchanged, `#F43F5E` magenta changed,
+  `#38BDF8` cyan size mismatch).
+- Collects `consoleErrors` (+ up to 10 redacted samples), `qualityWarnings`, `horizontalOverflowPx`,
+  `pixelDiffPercent`, and `renderTimeMs`.
 
 ### Security System Properties
 

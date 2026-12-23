@@ -21,6 +21,7 @@ import {
   SshKeyInfo,
   StatusResponse,
   ValidationReport,
+  VisualPreviewResponse,
   WorktreeInfo,
   WorktreeResourceInfo,
 } from "../types/git";
@@ -643,5 +644,44 @@ export const gitApi = {
       branch,
       baseBranch: baseBranch || undefined,
       remote: remote || undefined,
+    }),
+
+  /* ---------- v0.5: visual Perspective previews ---------- */
+
+  listVisualPreviews: (
+    repoId: string,
+    worktreePath: string,
+    resourcePath?: string
+  ): Promise<VisualPreviewResponse> =>
+    apiGet<VisualPreviewResponse>("/agent/worktree/previews", {
+      repoId,
+      worktreePath,
+      resourcePath: resourcePath || undefined,
+    }),
+
+  visualPreviewImageUrl: (
+    repoId: string,
+    worktreePath: string,
+    id: string,
+    kind: "before" | "after" | "diff"
+  ): string =>
+    buildUrl("/agent/worktree/preview-image", {
+      repoId,
+      worktreePath,
+      id,
+      kind,
+    }),
+
+  deleteVisualPreview: (
+    repoId: string,
+    worktreePath: string,
+    id?: string,
+    expectedHeadSha?: string
+  ): Promise<ActionResponse> =>
+    apiPost<ActionResponse>("/agent/worktree/preview/delete", {
+      repoId,
+      worktreePath,
+      id: id || undefined,
+      expectedHeadSha: expectedHeadSha || undefined,
     }),
 };

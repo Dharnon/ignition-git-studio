@@ -9,9 +9,16 @@ import io.rungsmith.ignition.gitstudio.common.ignition.IgnitionResourceClassifie
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.*;
 
 import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.diff.DiffEntry;
+import org.eclipse.jgit.diff.DiffFormatter;
 import org.eclipse.jgit.dircache.*;
 import org.eclipse.jgit.lib.*;
+import org.eclipse.jgit.merge.MergeStrategy;
+import org.eclipse.jgit.merge.Merger;
+import org.eclipse.jgit.merge.ResolveMerger;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import org.eclipse.jgit.treewalk.FileTreeIterator;
 import org.eclipse.jgit.treewalk.TreeWalk;
@@ -107,6 +114,10 @@ public final class PureJavaWorktreeManager {
         return List.copyOf(paths);
     }
 
+    public Path resolveWorktreeAdminDir(Path repo, Path tree) throws IOException {
+        return linked(repo, tree);
+    }
+
     public AgentWorktreeMeta readAgentMeta(Path repo, Path tree) throws IOException {
         Path file = linked(repo, tree).resolve("git-studio-agent.json");
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null;
@@ -196,6 +207,152 @@ public final class PureJavaWorktreeManager {
             }
             return id.name();
         }
+    }
+
+    public static void createBackupRef(Path repo, String refName, String sha) throws IOException {
+        required(refName);
+        if (!refName.startsWith("refs/git-studio/backups/") || !Repository.isValidRefName(refName)) {
+            throw new IllegalArgumentException("Invalid backup ref name");
+        }
+        try (var git = Git.open(repo.toFile())) {
+            var db = git.getRepository();
+            var id = db.resolve(ref(sha) + "^{commit}");
+            if (id == null) throw new IllegalArgumentException("Unknown backup commit");
+            var update = db.updateRef(refName);
+            update.setNewObjectId(id);
+            update.setForceUpdate(true);
+            var res = update.update();
+            if (res != RefUpdate.Result.NEW && res != RefUpdate.Result.FORCED
+                    && res != RefUpdate.Result.FAST_FORWARD && res != RefUpdate.Result.NO_CHANGE) {
+                throw new IOException("Could not create backup ref: " + res);
+            }
+        }
+    }
+
+    public MergePreviewResult mergePreview(
+            Path repo,
+            Path tree,
+            List<WorktreeInfo> siblings,
+            Map<String, AgentWorktreeMeta> metas) throws Exception {
+        Path dir = linked(repo, tree);
+        Path normTree = tree.toAbsolutePath().normalize();
+        try (var git = Git.open(repo.toFile());
+                var walk = new RevWalk(git.getRepository())) {
+            var db = git.getRepository();
+            var liveHead = db.resolve("HEAD");
+            var wtHead = db.resolve(linkedHead(dir));
+            if (liveHead == null || wtHead == null) {
+                return new MergePreviewResult(true, null,
+                        liveHead == null ? null : liveHead.name(),
+                        wtHead == null ? null : wtHead.name(),
+                        List.of(), List.of());
+            }
+
+            RevCommit liveCommit = walk.parseCommit(liveHead);
+            RevCommit wtCommit = walk.parseCommit(wtHead);
+
+            String mergeBaseSha = null;
+            walk.setRevFilter(RevFilter.MERGE_BASE);
+            walk.markStart(liveCommit);
+            walk.markStart(wtCommit);
+            RevCommit baseCommit = walk.next();
+            if (baseCommit != null) mergeBaseSha = baseCommit.name();
+
+            // Pure in-core 3-way merge: never touches live working tree or index.
+            Merger merger = MergeStrategy.RECURSIVE.newMerger(db, true);
+            boolean merged = merger.merge(liveHead, wtHead);
+            List<String> conflictPaths;
+            if (merged) {
+                conflictPaths = List.of();
+            } else if (merger instanceof ResolveMerger rm && rm.getUnmergedPaths() != null
+                    && !rm.getUnmergedPaths().isEmpty()) {
+                conflictPaths = rm.getUnmergedPaths().stream().distinct().sorted().toList();
+            } else {
+                conflictPaths = List.of("<merge-conflict>");
+            }
+
+            String wtKey = normTree.toString();
+            AgentWorktreeMeta myMeta = metas == null ? null : metas.get(wtKey);
+            Set<String> myKeys = collectWorktreeResourceKeys(repo, normTree, db, myMeta, mergeBaseSha, wtHead);
+
+            Set<String> overlaps = new TreeSet<>();
+            if (siblings != null) {
+                for (var sibling : siblings) {
+                    if (sibling == null || sibling.main() || sibling.prunable()) continue;
+                    Path sibPath = Path.of(sibling.path()).toAbsolutePath().normalize();
+                    if (sibPath.equals(normTree)) continue;
+                    AgentWorktreeMeta sibMeta = metas == null ? null : metas.get(sibPath.toString());
+                    if (sibMeta != null && ("MERGED".equals(sibMeta.status())
+                            || "ABANDONED".equals(sibMeta.status()))) {
+                        continue;
+                    }
+                    ObjectId sibHead = sibling.headSha() != null ? ObjectId.fromString(sibling.headSha()) : null;
+                    String sibBase = sibMeta != null && sibMeta.baseSha() != null ? sibMeta.baseSha() : mergeBaseSha;
+                    Set<String> sibKeys = collectWorktreeResourceKeys(repo, sibPath, db, sibMeta, sibBase, sibHead);
+                    for (String k : myKeys) {
+                        for (String sk : sibKeys) {
+                            if (k.equals(sk) || k.startsWith(sk + "/") || sk.startsWith(k + "/")) {
+                                overlaps.add(k);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return new MergePreviewResult(
+                    conflictPaths.isEmpty(),
+                    mergeBaseSha,
+                    liveHead.name(),
+                    wtHead.name(),
+                    conflictPaths,
+                    List.copyOf(overlaps));
+        }
+    }
+
+    private Set<String> collectWorktreeResourceKeys(
+            Path repo,
+            Path tree,
+            Repository db,
+            AgentWorktreeMeta meta,
+            String baseSha,
+            ObjectId headId) {
+        Set<String> keys = new TreeSet<>();
+        if (meta != null && meta.reservedResources() != null) {
+            for (String r : meta.reservedResources()) {
+                if (r != null && !r.isBlank()) keys.add(IgnitionResourceClassifier.normalize(r));
+            }
+        }
+        try {
+            if (headId != null && baseSha != null && !baseSha.isBlank()) {
+                ObjectId baseId = db.resolve(baseSha + "^{commit}");
+                if (baseId != null && !baseId.equals(headId)) {
+                    try (var walk = new RevWalk(db);
+                            var fmt = new DiffFormatter(OutputStream.nullOutputStream())) {
+                        fmt.setRepository(db);
+                        var baseCommit = walk.parseCommit(baseId);
+                        var headCommit = walk.parseCommit(headId);
+                        for (var entry : fmt.scan(baseCommit.getTree(), headCommit.getTree())) {
+                            String p = entry.getChangeType() == DiffEntry.ChangeType.DELETE
+                                    ? entry.getOldPath() : entry.getNewPath();
+                            keys.add(resourceKeyForPath(p));
+                        }
+                    }
+                }
+            }
+            for (String dirty : listWorktreeDirtyPaths(repo, tree)) {
+                keys.add(resourceKeyForPath(dirty));
+            }
+        } catch (Exception ignored) {
+            // Best-effort overlap detection.
+        }
+        return keys;
+    }
+
+    private static String resourceKeyForPath(String relPath) {
+        String p = IgnitionResourceClassifier.normalize(relPath);
+        var meta = IgnitionResourceClassifier.classify(p);
+        return meta.category().equals("Project Manifest") || meta.scope().equals("OTHER")
+                ? p : meta.resourceKey();
     }
 
     public int aheadOfBase(Path repo, WorktreeInfo wt, String base) throws IOException {

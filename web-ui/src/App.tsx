@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gitApi } from "./api/gitApi";
 import {
   ActionResponse,
@@ -14,6 +14,7 @@ import {
   WorktreeInfo,
 } from "./types/git";
 import { shortSha } from "./utils/format";
+import { applyGatewayHostLayout } from "./utils/gatewayHostLayout";
 import { ClaimWorktreeModal, ConnectAgentModal } from "./components/AgentModals";
 import { AgentWorktreeReview } from "./components/AgentWorktreeReview";
 import { ChangesView } from "./components/ChangesView";
@@ -30,7 +31,8 @@ import {
   IconTag,
   IconWorktree,
 } from "./components/Icons";
-import { Modal, SafetyWarningModal } from "./components/Modal";
+import { canOverride, Modal, SafetyWarningModal } from "./components/Modal";
+import { Select } from "./components/Select";
 import { Sidebar } from "./components/Sidebar";
 import { SyncRemotesModal } from "./components/SyncRemotesModal";
 import { ToastStack } from "./components/Toast";
@@ -53,7 +55,7 @@ const REPO_KEY = "igs-active-repo";
 const VIEW_KEY = "igs-active-view";
 const SIDEBAR_KEY = "igs-sidebar-collapsed";
 const HIDE_META_KEY = "igs-hide-metadata";
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.4.0";
 
 function storageGet(key: string): string | null {
   try {
@@ -110,7 +112,24 @@ function refNameError(name: string): string | null {
   return null;
 }
 
-const SAFETY_CODES = new Set(["WARNING_DESIGNERS_CONNECTED", "WARNING_SENSITIVE", "PROTECTED_MODE"]);
+const SAFETY_CODES = new Set([
+  "WARNING_DESIGNERS_CONNECTED",
+  "WARNING_SENSITIVE",
+  "PROTECTED_MODE",
+  "RBAC_DENIED",
+  "WORKTREE_OWNERSHIP_DENIED",
+  "SELF_APPROVAL_DENIED",
+  "SECRET_DETECTED",
+  "VALIDATION_FAILED",
+  "INVALID_JSON",
+  "NOT_APPROVED",
+  "PROMOTE_MODE_DISABLED",
+  "STALE_REVISION",
+  "LEASE_EXPIRED",
+  "RESOURCE_RESERVED",
+  "PAYLOAD_TOO_LARGE",
+  "PROMOTE_ROLLED_BACK",
+]);
 
 /* ==================== Error boundary ==================== */
 
@@ -146,7 +165,7 @@ class GitStudioErrorBoundary extends React.Component<{ children: React.ReactNode
             <p className="igs-onboarding-desc">
               The Gateway and your repository are unaffected — only this page failed to render.
             </p>
-            <pre className="igs-inspector-body igs-mono" style={{ maxHeight: 160 }}>
+            <pre className="igs-inspector-body" style={{ maxHeight: 160 }}>
               {this.state.error.message}
             </pre>
             <button type="button" className="igs-btn igs-btn-primary" onClick={() => this.setState({ error: null })}>
@@ -222,7 +241,7 @@ const NewBranchModal: React.FC<
 
   return (
     <Modal
-      title="Create Branch"
+      title="Create branch"
       icon={<IconGitBranch size={16} />}
       onClose={onClose}
       footer={
@@ -231,7 +250,7 @@ const NewBranchModal: React.FC<
             Cancel
           </button>
           <button type="button" className="igs-btn igs-btn-primary" onClick={submit} disabled={busy || (touched && !!error)}>
-            {busy ? "Creating…" : checkout ? "Create & Checkout" : "Create Branch"}
+            {busy ? "Creating…" : checkout ? "Create & Checkout" : "Create branch"}
           </button>
         </>
       }
@@ -247,7 +266,7 @@ const NewBranchModal: React.FC<
           <label htmlFor="igs-nb-name">Branch name</label>
           <input
             id="igs-nb-name"
-            className="igs-input igs-mono"
+            className="igs-input"
             autoFocus
             placeholder="feature/perspective-alarm-banner"
             value={name}
@@ -260,7 +279,7 @@ const NewBranchModal: React.FC<
           <label htmlFor="igs-nb-start">Start point</label>
           <input
             id="igs-nb-start"
-            className="igs-input igs-mono"
+            className="igs-input"
             list="igs-nb-branches"
             placeholder="HEAD (current commit)"
             value={start}
@@ -336,7 +355,7 @@ const NewWorktreeModal: React.FC<
 
   return (
     <Modal
-      title="Create Linked Worktree"
+      title="Create linked worktree"
       icon={<IconWorktree size={16} />}
       onClose={onClose}
       maxWidth={540}
@@ -345,8 +364,8 @@ const NewWorktreeModal: React.FC<
           <button type="button" className="igs-btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          <button type="button" className="igs-btn igs-btn-teal" onClick={submit} disabled={busy || (touched && !!error)}>
-            {busy ? "Creating…" : "Create Worktree"}
+          <button type="button" className="igs-btn" onClick={submit} disabled={busy || (touched && !!error)}>
+            {busy ? "Creating…" : "Create worktree"}
           </button>
         </>
       }
@@ -362,14 +381,14 @@ const NewWorktreeModal: React.FC<
           <label htmlFor="igs-wt-name">Worktree folder name</label>
           <input
             id="igs-wt-name"
-            className="igs-input igs-mono"
+            className="igs-input"
             autoFocus
             placeholder="alarm-redesign"
             value={name}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => setTouched(true)}
           />
-          <span className="igs-field-hint igs-mono">
+          <span className="igs-field-hint">
             {(baseDir || "git-worktrees").replace(/\/$/, "")}/{name.trim() || "<name>"}
           </span>
           {touched && nameError && <span className="igs-field-hint" style={{ color: "var(--igs-danger)" }}>{nameError}</span>}
@@ -397,7 +416,7 @@ const NewWorktreeModal: React.FC<
             <label htmlFor="igs-wt-branch">New branch name</label>
             <input
               id="igs-wt-branch"
-              className="igs-input igs-mono"
+              className="igs-input"
               placeholder="feature/alarm-redesign"
               value={newBranch}
               onChange={(e) => {
@@ -410,23 +429,23 @@ const NewWorktreeModal: React.FC<
         {mode === "existing" && (
           <div className="igs-field">
             <label htmlFor="igs-wt-existing">Branch</label>
-            <select
+            <Select
               id="igs-wt-existing"
-              className="igs-select igs-mono"
               value={existing}
-              onChange={(e) => setExisting(e.target.value)}
-            >
-              {localBranches.length === 0 && <option value="">(no local branches)</option>}
-              {localBranches.map((b) => {
+              onChange={setExisting}
+              placeholder="(no local branches)"
+              disabled={localBranches.length === 0}
+              options={localBranches.map((b) => {
                 const taken = b.current || !!b.checkedOutWorktreePath;
-                return (
-                  <option key={b.fullName} value={b.name} disabled={taken}>
-                    {b.name}
-                    {b.current ? " — checked out (live)" : b.checkedOutWorktreePath ? " — in another worktree" : ""}
-                  </option>
-                );
+                return {
+                  value: b.name,
+                  disabled: taken,
+                  label: `${b.name}${
+                    b.current ? " — checked out (live)" : b.checkedOutWorktreePath ? " — in another worktree" : ""
+                  }`,
+                };
               })}
-            </select>
+            />
             <span className="igs-field-hint">A branch can only be checked out in one worktree at a time.</span>
           </div>
         )}
@@ -435,7 +454,7 @@ const NewWorktreeModal: React.FC<
             <label htmlFor="igs-wt-start">Start point</label>
             <input
               id="igs-wt-start"
-              className="igs-input igs-mono"
+              className="igs-input"
               list="igs-wt-branches"
               placeholder="HEAD (current commit)"
               value={start}
@@ -473,7 +492,7 @@ const NewTagModal: React.FC<
   };
   return (
     <Modal
-      title="Create Tag"
+      title="Create tag"
       icon={<IconTag size={16} />}
       onClose={onClose}
       footer={
@@ -482,7 +501,7 @@ const NewTagModal: React.FC<
             Cancel
           </button>
           <button type="button" className="igs-btn igs-btn-primary" onClick={submit} disabled={busy || (touched && !!error)}>
-            {busy ? "Creating…" : "Create Tag"}
+            {busy ? "Creating…" : "Create tag"}
           </button>
         </>
       }
@@ -494,7 +513,7 @@ const NewTagModal: React.FC<
         <label htmlFor="igs-tag-name">Tag name</label>
         <input
           id="igs-tag-name"
-          className="igs-input igs-mono"
+          className="igs-input"
           autoFocus
           placeholder="v1.4.0"
           value={name}
@@ -571,7 +590,7 @@ const AddRemoteModal: React.FC<
   };
   return (
     <Modal
-      title="Add Remote"
+      title="Add remote"
       icon={<IconCloudSync size={16} />}
       onClose={onClose}
       maxWidth={520}
@@ -581,7 +600,7 @@ const AddRemoteModal: React.FC<
             Cancel
           </button>
           <button type="button" className="igs-btn igs-btn-primary" onClick={submit} disabled={busy || (touched && !!error)}>
-            {busy ? "Adding…" : "Add Remote"}
+            {busy ? "Adding…" : "Add remote"}
           </button>
         </>
       }
@@ -596,7 +615,7 @@ const AddRemoteModal: React.FC<
       >
         <div className="igs-field">
           <label htmlFor="igs-rm-name">Name</label>
-          <input id="igs-rm-name" className="igs-input igs-mono" value={name} onChange={(e) => setName(e.target.value)} autoFocus={!name} />
+          <input id="igs-rm-name" className="igs-input" value={name} onChange={(e) => setName(e.target.value)} autoFocus={!name} />
         </div>
         <div className="igs-field">
           <label htmlFor="igs-rm-url">URL</label>
@@ -625,7 +644,7 @@ const AddRemoteModal: React.FC<
             <label htmlFor="igs-rm-token">Personal access token (optional)</label>
             <input
               id="igs-rm-token"
-              className="igs-input igs-mono"
+              className="igs-input"
               type="password"
               value={token}
               onChange={(e) => setToken(e.target.value)}
@@ -636,22 +655,27 @@ const AddRemoteModal: React.FC<
         </div>
         <div className={`igs-field igs-ssh-key-field ${isSsh ? "is-highlighted" : ""}`}>
           <label htmlFor="igs-rm-sshkey">SSH key {isSsh ? "" : "(for git@ / ssh:// URLs)"}</label>
-          <select
+          <Select
             id="igs-rm-sshkey"
-            className="igs-select"
             value={sshKeyId}
-            onChange={(e) => setSshKeyId(e.target.value)}
+            onChange={setSshKeyId}
             disabled={isHttp}
-          >
-            <option value="">{sshKeys === null ? "Loading keys…" : "Gateway service account default (~/.ssh)"}</option>
-            {(sshKeys || []).map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.label} · {k.algorithm} · {k.fingerprint.length > 24 ? `${k.fingerprint.slice(0, 24)}…` : k.fingerprint}
-              </option>
-            ))}
-          </select>
+            options={[
+              {
+                value: "",
+                label: sshKeys === null ? "Loading keys…" : "Gateway service account default (~/.ssh)",
+              },
+              ...(sshKeys || []).map((k) => ({
+                value: k.id,
+                label: `${k.label} · ${k.algorithm} · ${
+                  k.fingerprint.length > 24 ? `${k.fingerprint.slice(0, 24)}…` : k.fingerprint
+                }`,
+                title: `${k.label} · ${k.algorithm} · ${k.fingerprint}`,
+              })),
+            ]}
+          />
           {isSsh && sshKeys && sshKeys.length === 0 && (
-            <span className="igs-field-hint">No managed keys yet — generate one under Sync &amp; Remotes → SSH Keys.</span>
+            <span className="igs-field-hint">No managed keys yet — generate one under SSH keys in Sync &amp; Remotes.</span>
           )}
         </div>
         <span className="igs-field-hint">
@@ -678,7 +702,7 @@ const LockWorktreeModal: React.FC<
   };
   return (
     <Modal
-      title={`Lock Worktree “${worktree.name}”`}
+      title={`Lock worktree “${worktree.name}”`}
       icon={<IconLock size={16} />}
       onClose={onClose}
       footer={
@@ -687,7 +711,7 @@ const LockWorktreeModal: React.FC<
             Cancel
           </button>
           <button type="button" className="igs-btn igs-btn-primary" onClick={submit} disabled={busy}>
-            {busy ? "Locking…" : "Lock Worktree"}
+            {busy ? "Locking…" : "Lock worktree"}
           </button>
         </>
       }
@@ -751,9 +775,12 @@ const GitStudioInner: React.FC = () => {
   const [safetyBusy, setSafetyBusy] = useState(false);
   const safetyRef = useRef<SafetyState | null>(null);
   safetyRef.current = safety;
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // Anything stacked above the Sync hub must swallow Escape before the hub does.
   const stackedRef = useRef(false);
   stackedRef.current = !!(modal || confirm || safety);
+
+  useLayoutEffect(() => applyGatewayHostLayout(rootRef.current), [theme]);
 
   useEffect(() => storageSet(THEME_KEY, theme), [theme]);
   useEffect(() => {
@@ -915,7 +942,11 @@ const GitStudioInner: React.FC = () => {
 
   const handleFailure = useCallback(
     (label: string, resp: ActionResponse) => {
-      pushToast("error", resp.message || `${label} failed`, resp.detail || undefined);
+      if (resp.code === "INVALID_JSON") {
+        pushToast("error", "Invalid JSON. Fix the file and try again.", resp.detail || resp.message);
+      } else {
+        pushToast("error", resp.message || `${label} failed`, resp.detail || undefined);
+      }
       if (resp.rescanned) refreshAll();
     },
     [pushToast, refreshAll]
@@ -974,13 +1005,16 @@ const GitStudioInner: React.FC = () => {
     const s = safetyRef.current;
     if (!s || safetyBusy) return;
     setSafety(null);
-    pushToast("info", `${s.label} cancelled`, "No changes were made to the live Gateway.");
+    if (s.response.code.startsWith("WARNING_")) {
+      pushToast("info", `${s.label} cancelled`, "No changes were made to the live Gateway.");
+    }
     s.resolve(false);
   }, [pushToast, safetyBusy]);
 
   const forceSafety = useCallback(async () => {
     const s = safetyRef.current;
-    if (!s) return;
+    if (!s || !canOverride(s.response)) return;
+    let blocked: ActionResponse | null = null;
     setSafetyBusy(true);
     setBusyAction(s.label);
     try {
@@ -991,6 +1025,8 @@ const GitStudioInner: React.FC = () => {
       } else if (resp.code === "MERGE_CONFLICT") {
         handleMergeConflict(s.label, resp);
         s.resolve(false);
+      } else if (SAFETY_CODES.has(resp.code) && !canOverride(resp)) {
+        blocked = resp;
       } else {
         handleFailure(s.label, resp);
         s.resolve(false);
@@ -1001,7 +1037,7 @@ const GitStudioInner: React.FC = () => {
     } finally {
       setSafetyBusy(false);
       setBusyAction(null);
-      setSafety(null);
+      setSafety(blocked ? { ...s, response: blocked } : null);
     }
   }, [handleSuccess, handleFailure, handleMergeConflict, pushToast]);
 
@@ -1159,7 +1195,7 @@ const GitStudioInner: React.FC = () => {
                   <IconWorktree size={22} />
                   <span>This worktree no longer exists — it may have been merged, cleaned up or removed.</span>
                   <button type="button" className="igs-btn igs-btn-sm" onClick={goGraph}>
-                    <IconArrowLeft size={12} /> Commit Tree
+                    <IconArrowLeft size={12} /> Commit tree
                   </button>
                 </>
               )}
@@ -1213,10 +1249,10 @@ const GitStudioInner: React.FC = () => {
                 Cannot reach Git Studio API
               </h2>
               <p className="igs-onboarding-desc">
-                The Gateway did not answer <span className="igs-mono">/data/git-studio/api/overview</span>. Check that
+                The Gateway did not answer <span>/data/git-studio/api/overview</span>. Check that
                 the module is running and that your session has Gateway admin permissions.
               </p>
-              <pre className="igs-inspector-body igs-mono">{overviewError}</pre>
+              <pre className="igs-inspector-body">{overviewError}</pre>
               <button type="button" className="igs-btn igs-btn-primary" onClick={() => loadOverview()}>
                 <IconRefresh size={13} /> Retry
               </button>
@@ -1291,7 +1327,7 @@ const GitStudioInner: React.FC = () => {
   };
 
   return (
-    <div className={`igs-root igs-theme-${theme}`} data-igs-version={APP_VERSION}>
+    <div ref={rootRef} className={`igs-root igs-theme-${theme}`} data-igs-version={APP_VERSION}>
       <TopBar
         overview={overview}
         activeRepo={activeRepo}
@@ -1421,7 +1457,7 @@ const GitStudioInner: React.FC = () => {
           actionLabel={safety.label}
           busy={safetyBusy}
           onCancel={cancelSafety}
-          onForceProceed={forceSafety}
+          onForceProceed={canOverride(safety.response) ? forceSafety : undefined}
         />
       )}
 

@@ -20,7 +20,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Renders the Git Studio v0.3 UI offscreen: LEFT-docked compact sidebar, expanded workbench, merge-conflict resolver. */
+/** Renders the Git Studio v0.4 UI offscreen: LEFT-docked compact sidebar, expanded workbench, merge-conflict resolver. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GitStudioV03SnapshotTest {
     private static final Path OUTPUT = Path.of(System.getProperty("user.dir"), "build", "ui-snapshots");
@@ -78,12 +78,12 @@ class GitStudioV03SnapshotTest {
     void compactSidebarDarkAndLight() throws Exception {
         client.startMergeConflict();
         workspace.setThemeMode(GitThemePalette.ThemeMode.DARK);
-        BufferedImage dark = snapshot("v3-sidebar-dark.png", 380, 900);
+        BufferedImage dark = snapshot("v4-sidebar-dark.png", 380, 900);
         assertTrue(workspace.isCompact());
         assertTrue(workspace.getConflictBanner().isVisible(), "red Resolve N Merge Conflicts banner");
 
         workspace.setThemeMode(GitThemePalette.ThemeMode.LIGHT);
-        BufferedImage light = snapshot("v3-sidebar-light.png", 380, 900);
+        BufferedImage light = snapshot("v4-sidebar-light.png", 380, 900);
         assertTrue(OffscreenRender.averageLuminance(light) - OffscreenRender.averageLuminance(dark) > 60,
             "light sidebar must be clearly brighter than the dark one");
     }
@@ -91,28 +91,30 @@ class GitStudioV03SnapshotTest {
     @Test
     void expandedWorkbenchWithSemanticDiff() throws Exception {
         workspace.setThemeMode(GitThemePalette.ThemeMode.DARK);
-        OffscreenRender.render(workspace, 1440, 900);
+        OffscreenRender.render(workspace, 1600, 900);
         workspace.openAgentReview(workspace.getAgentWorktrees().get(0));
         assertTrue(workspace.getReviewPanel().selectResource("Dashboards/AlarmBanner"));
         workspace.getReviewPanel().diffSelectedResource();
         assertEquals("Dashboards/AlarmBanner", workspace.getReviewPanel().selectedResource().displayName());
         DiffViewerPanel viewer = workspace.getReviewPanel().getDiffViewer();
+        // v0.5 defaults to Visual when captures are present; switch to Semantic for the v4 semantic diff snapshot.
+        viewer.setMode(DiffViewerPanel.Mode.SEMANTIC);
         assertEquals(DiffViewerPanel.Mode.SEMANTIC, viewer.getMode());
         assertTrue(viewer.semanticView().count("ADDED") >= 1);
         assertTrue(viewer.semanticView().count("BINDING") >= 1);
-        snapshot("v3-workbench-dark.png", 1440, 900, false);
+        snapshot("v4-workbench-dark.png", 1600, 900, false);
         assertEquals(GitStudioWorkspacePanel.LayoutMode.EXPANDED, workspace.getLayoutMode());
     }
 
     @Test
     void conflictResolverDark() throws Exception {
         workspace.setThemeMode(GitThemePalette.ThemeMode.DARK);
-        OffscreenRender.render(workspace, 1440, 900);
+        OffscreenRender.render(workspace, 1600, 900);
         client.startMergeConflict();
         workspace.refreshAll();
         workspace.openConflictResolver();
         assertEquals(GitStudioWorkspacePanel.VIEW_CONFLICTS, workspace.getCurrentView());
         assertEquals(2, workspace.getConflictPanel().conflictCount());
-        snapshot("v3-conflict-resolver-dark.png", 1440, 900);
+        snapshot("v4-conflict-resolver-dark.png", 1600, 900);
     }
 }

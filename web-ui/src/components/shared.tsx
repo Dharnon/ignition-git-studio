@@ -77,7 +77,7 @@ export function groupFilesByResource(files: FileChange[]): FileGroup[] {
     if (!g) {
       g = {
         key,
-        category: f.resourceCategory || "File",
+        category: displayLabel(f.resourceCategory || "File"),
         displayName: f.resourceDisplayName || f.path,
         scope: f.scope || "OTHER",
         files: [],
@@ -205,7 +205,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, title, items, on
       style={{ left: pos.left, top: pos.top }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {title && <div className="igs-context-label igs-mono">{title}</div>}
+      {title && <div className="igs-context-label">{title}</div>}
       {items.map((item, idx) =>
         item.separator ? (
           <div key={`sep-${idx}`} className="igs-context-sep" role="separator" />
@@ -249,6 +249,20 @@ export function errMsg(e: unknown): string {
 
 /* ==================== Agent worktree helpers ==================== */
 
+export function displayLabel(name: string): string {
+  const value = name.replace(/_/g, " ").trim();
+  if (!value) return "";
+  if (/^github$/i.test(value)) return "GitHub";
+  if (/^gitlab$/i.test(value)) return "GitLab";
+  if (/^(JSON|SQL|SSH|UDT|XML|API|CSV|HTML|CSS|YAML|SVG|PDF|UI|OPC|UA|HMI|PLC|OEE|KPI|MES)$/i.test(value)) {
+    return value.toUpperCase();
+  }
+  if (/^udts$/i.test(value)) return "UDTs";
+  // Preserve already mixed-case display names (e.g. "Tags / UDTs", "Perspective View", "Named Query").
+  if (/[a-z]/.test(value) && /[A-Z]/.test(value)) return value;
+  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+}
+
 export const AGENT_NAMES = ["claude", "codex", "gemini", "human"] as const;
 export const AGENT_STATUSES = ["WORKING", "READY", "MERGED", "ABANDONED"] as const;
 
@@ -273,7 +287,7 @@ function agentClass(name: string): string {
 
 export const AgentBadge: React.FC<{ name: string; size?: "sm" | "md" }> = ({ name, size = "sm" }) => (
   <span className={`igs-agent-badge igs-agent-${agentClass(name)} ${size === "md" ? "is-md" : ""}`} title={`Agent: ${name}`}>
-    {name.toLowerCase()}
+    {displayLabel(name)}
   </span>
 );
 
@@ -281,7 +295,7 @@ export const AgentStatusPill: React.FC<{ status: string | null | undefined }> = 
   if (!status) return null;
   const s = status.toUpperCase();
   const cls = s === "READY" ? "is-ready" : s === "WORKING" ? "is-working" : "is-muted";
-  return <span className={`igs-status-pill ${cls}`}>{s}</span>;
+  return <span className={`igs-status-pill ${cls}`}>{displayLabel(s)}</span>;
 };
 
 /** Adapts the claim endpoint's response to the generic mutation-runner contract. */

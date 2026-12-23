@@ -7,6 +7,7 @@ import io.rungsmith.ignition.gitstudio.common.ignition.SemanticIgnitionDiff;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SemanticDiffResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffLine;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewCapture;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.SyntaxConstants;
 
@@ -33,17 +34,20 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Rectangle;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Diff viewer with a {@code Semantic | Split | Unified} segmented toggle. Split / Unified are built on two / one
- * {@link RSyntaxTextArea} editors with synchronized scrolling, language syntax highlighting and palette-driven line
- * backgrounds; Semantic (JSON resources) lists Ignition-aware changes grouped by component path.
+ * Diff viewer with a {@code Visual | Semantic | Split | Unified} segmented toggle. Visual is shown for Perspective
+ * {@code view.json} resources (PNG captures when available, structural wireframe fallback otherwise); Split / Unified
+ * are built on two / one {@link RSyntaxTextArea} editors with synchronized scrolling, language syntax highlighting and
+ * palette-driven line backgrounds; Semantic (JSON resources) lists Ignition-aware changes grouped by component path.
  */
 public final class DiffViewerPanel extends JPanel implements Themed {
 
-    public enum Mode { SEMANTIC, SPLIT, UNIFIED }
+    public enum Mode { VISUAL, SEMANTIC, SPLIT, UNIFIED }
 
     static final byte CTX = 0;
     static final byte ADD = 1;
@@ -51,6 +55,7 @@ public final class DiffViewerPanel extends JPanel implements Themed {
     static final byte PAD = 3;
     static final byte HUNK = 4;
 
+    private static final String CARD_VISUAL = "visual";
     private static final String CARD_SPLIT = "split";
     private static final String CARD_UNIFIED = "unified";
     private static final String CARD_SEMANTIC = "semantic";
@@ -71,9 +76,11 @@ public final class DiffViewerPanel extends JPanel implements Themed {
     private final Pill langPill = Pill.neutral("", null);
     private final Pill addPill = Pill.success("+0", null);
     private final Pill delPill = Pill.danger("\u22120", null);
+    private final GitButton visualButton;
     private final GitButton semanticButton;
     private final GitButton splitButton;
     private final GitButton unifiedButton;
+    private final PerspectiveVisualDiffPanel visualPanel = new PerspectiveVisualDiffPanel();
     private final SemanticDiffView semanticView = new SemanticDiffView();
     private final JPanel header = Ui.panel(new BorderLayout(12, 0), Ui.Surface.ELEVATED);
     private final JPanel truncatedBanner = Ui.panel(new BorderLayout(8, 0), Ui.Surface.NONE);
@@ -104,6 +111,8 @@ public final class DiffViewerPanel extends JPanel implements Themed {
     /** The mode the user asked for; Semantic silently falls back to Split when the file has no semantic diff. */
     private Mode preferredMode = Mode.SEMANTIC;
     private SemanticDiffResponse semantic;
+    private List<VisualPreviewCapture> visualCaptures = List.of();
+    private boolean autoSelectVisual = true;
     private boolean syncing;
     private Ui.Tone messageTone = Ui.Tone.MUTED;
     private boolean messageActive;
@@ -112,12 +121,16 @@ public final class DiffViewerPanel extends JPanel implements Themed {
 
     public DiffViewerPanel() {
         super(new BorderLayout());
+        visualButton = Ui.button("Visual", GitButton.Variant.SEGMENT, e -> setMode(Mode.VISUAL));
         semanticButton = Ui.button("Semantic", GitButton.Variant.SEGMENT, e -> setMode(Mode.SEMANTIC));
         splitButton = Ui.button("Split", GitButton.Variant.SEGMENT, e -> setMode(Mode.SPLIT));
         unifiedButton = Ui.button("Unified", GitButton.Variant.SEGMENT, e -> setMode(Mode.UNIFIED));
+        visualButton.setName("visualModeButton");
         semanticButton.setName("semanticModeButton");
         splitButton.setName("splitModeButton");
         unifiedButton.setName("unifiedModeButton");
+        visualButton.setToolTipText("Visual Perspective diff (rendered captures or structural layout preview)");
+        visualButton.setVisible(false);
         semanticButton.setToolTipText("Ignition-aware changes: components, properties and bindings");
         splitButton.setActive(true);
 
@@ -127,12 +140,12 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         left.add(pathLabel, BorderLayout.CENTER);
         JPanel leftTail = Ui.panel(new FlowLayout(FlowLayout.LEFT, 6, 0), Ui.Surface.NONE);
         leftTail.add(langPill);
+        leftTail.add(addPill);
+        leftTail.add(delPill);
         left.add(leftTail, BorderLayout.EAST);
 
         JPanel right = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 6, 0), Ui.Surface.NONE);
-        right.add(addPill);
-        right.add(delPill);
-        right.add(javax.swing.Box.createHorizontalStrut(6));
+        right.add(visualButton);
         right.add(semanticButton);
         right.add(splitButton);
         right.add(unifiedButton);
@@ -179,6 +192,7 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         GridBagConstraints gbc = new GridBagConstraints();
         message.add(stack, gbc);
 
+        body.add(visualPanel, CARD_VISUAL);
         body.add(splitPane, CARD_SPLIT);
         body.add(unifiedScroll, CARD_UNIFIED);
         body.add(semanticView, CARD_SEMANTIC);
@@ -269,11 +283,12 @@ public final class DiffViewerPanel extends JPanel implements Themed {
             return;
         }
         this.preferredMode = newMode;
+        this.autoSelectVisual = (newMode == Mode.VISUAL);
         updateModeButtons();
         showCurrentCard();
     }
 
-    /** The mode actually displayed (Semantic falls back to Split when there is no semantic diff for the file). */
+    /** The mode actually displayed (Visual / Semantic fall back when unavailable for the current file). */
     public Mode getMode() {
         return effectiveMode();
     }
@@ -288,7 +303,33 @@ public final class DiffViewerPanel extends JPanel implements Themed {
             && !messageActive;
     }
 
+    private boolean visualAvailable() {
+        return !messageActive && isPerspectiveView(current, semantic);
+    }
+
+    static boolean isPerspectiveView(DiffResponse r, SemanticDiffResponse s) {
+        if (r != null && r.path() != null) {
+            String norm = r.path().replace('\\', '/').toLowerCase(Locale.ROOT);
+            if (norm.contains("com.inductiveautomation.perspective/views/") && norm.endsWith("/view.json")) {
+                return true;
+            }
+        }
+        if (s != null && s.resourceType() != null) {
+            String rt = s.resourceType().trim();
+            if ("Perspective View".equalsIgnoreCase(rt) || "PERSPECTIVE_VIEW".equalsIgnoreCase(rt)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private Mode effectiveMode() {
+        if (preferredMode == Mode.VISUAL) {
+            if (visualAvailable()) {
+                return Mode.VISUAL;
+            }
+            return semanticAvailable() ? Mode.SEMANTIC : Mode.SPLIT;
+        }
         if (preferredMode == Mode.SEMANTIC) {
             return semanticAvailable() ? Mode.SEMANTIC : Mode.SPLIT;
         }
@@ -297,10 +338,45 @@ public final class DiffViewerPanel extends JPanel implements Themed {
 
     private void updateModeButtons() {
         Mode eff = effectiveMode();
+        boolean visual = visualAvailable();
+        boolean showLineCounts = eff != Mode.SEMANTIC && eff != Mode.VISUAL
+            && current != null && !messageActive && !current.binary();
+        addPill.setVisible(showLineCounts);
+        delPill.setVisible(showLineCounts);
+        visualButton.setVisible(visual);
+        visualButton.setEnabled(visual);
+        visualButton.setActive(eff == Mode.VISUAL);
         semanticButton.setActive(eff == Mode.SEMANTIC);
         splitButton.setActive(eff == Mode.SPLIT);
         unifiedButton.setActive(eff == Mode.UNIFIED);
         semanticButton.setEnabled(semanticAvailable());
+    }
+
+    /** Supplies Perspective visual preview captures for the currently displayed view. */
+    public void setVisualPreviews(List<VisualPreviewCapture> captures) {
+        this.visualCaptures = captures == null ? List.of() : List.copyOf(captures);
+        visualPanel.setState(current, this.visualCaptures);
+        if (visualAvailable() && !this.visualCaptures.isEmpty() && autoSelectVisual) {
+            preferredMode = Mode.VISUAL;
+        }
+        showCurrentCard();
+    }
+
+    /** Supplies lazily decoded PNG images for one visual preview capture. */
+    public void setVisualPreviewImages(String captureId, BufferedImage before, BufferedImage after, BufferedImage diff) {
+        visualPanel.setCaptureImages(captureId, before, after, diff);
+    }
+
+    public boolean isVisualAvailable() {
+        return visualAvailable();
+    }
+
+    public PerspectiveVisualDiffPanel visualPanel() {
+        return visualPanel;
+    }
+
+    public GitButton visualButton() {
+        return visualButton;
     }
 
     /** The semantic diff of the current file, or null when the file is not a semantic-capable JSON resource. */
@@ -369,6 +445,7 @@ public final class DiffViewerPanel extends JPanel implements Themed {
 
     public void showMessage(String kind, String title, String detail, Ui.Tone tone) {
         current = null;
+        pathLabel.setToolTipText(null);
         model = null;
         semantic = null;
         messageActive = true;
@@ -380,6 +457,11 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         delPill.setVisible(false);
         langPill.setVisible(false);
         truncatedBanner.setVisible(false);
+        visualButton.setVisible(false);
+        visualButton.setEnabled(false);
+        visualCaptures = List.of();
+        visualPanel.clearImages();
+        visualPanel.setState(null, List.of());
         splitButton.setEnabled(false);
         unifiedButton.setEnabled(false);
         semanticButton.setEnabled(false);
@@ -413,14 +495,17 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         current = r;
         messageActive = false;
         messageKind = "diff";
-        pathLabel.setText(r.path() == null ? "" : r.path());
+        String path = r.path() == null ? "" : r.path();
+        pathLabel.setToolTipText(path);
+        int views = path.indexOf("/views/");
+        pathLabel.setText(views < 0 ? path : path.substring(views + 1));
         pathIcon.setIcon(GitIcons.diff(15, GitThemePalette.current().accent()));
         splitButton.setEnabled(true);
         unifiedButton.setEnabled(true);
         addPill.setText("+" + r.additions());
         delPill.setText("\u2212" + r.deletions());
-        addPill.setVisible(!r.binary());
-        delPill.setVisible(!r.binary());
+        addPill.setVisible(false);
+        delPill.setVisible(false);
         String lang = r.language() == null || r.language().isBlank() ? "text" : r.language().toLowerCase();
         langPill.setText(lang);
         langPill.setVisible(true);
@@ -435,6 +520,10 @@ public final class DiffViewerPanel extends JPanel implements Themed {
         }
         semantic = semanticOverride != null ? semanticOverride : computeSemantic(r);
         semanticView.setDiff(semantic);
+        visualCaptures = List.of();
+        autoSelectVisual = true;
+        visualPanel.clearImages();
+        visualPanel.setState(r, List.of());
         List<DiffLine> lines = r.lines();
         if (lines == null || lines.isEmpty()) {
             lines = computeLines(r.oldContent(), r.newContent());
@@ -508,6 +597,7 @@ public final class DiffViewerPanel extends JPanel implements Themed {
             cards.show(body, CARD_MESSAGE);
         } else {
             cards.show(body, switch (effectiveMode()) {
+                case VISUAL -> CARD_VISUAL;
                 case SEMANTIC -> CARD_SEMANTIC;
                 case UNIFIED -> CARD_UNIFIED;
                 default -> CARD_SPLIT;

@@ -4,6 +4,7 @@ import { AgentManifestResponse, BranchInfo } from "../types/git";
 import { copyToClipboard } from "../utils/format";
 import { IconBot, IconCheck, IconCopy, IconPlug, IconRefresh } from "./Icons";
 import { Modal } from "./Modal";
+import { Select } from "./Select";
 import { AGENT_NAMES, AgentBadge, errMsg } from "./shared";
 
 function slugify(text: string): string {
@@ -68,7 +69,7 @@ export const ClaimWorktreeModal: React.FC<{
 
   return (
     <Modal
-      title="Claim Agent Worktree"
+      title="Claim agent worktree"
       icon={<IconBot size={16} />}
       onClose={onClose}
       maxWidth={520}
@@ -78,7 +79,7 @@ export const ClaimWorktreeModal: React.FC<{
             Cancel
           </button>
           <button type="button" className="igs-btn igs-btn-primary" onClick={submit} disabled={busy || (touched && !!error)}>
-            {busy ? "Claiming…" : "Claim Worktree"}
+            {busy ? "Claiming…" : "Claim worktree"}
           </button>
         </>
       }
@@ -122,21 +123,24 @@ export const ClaimWorktreeModal: React.FC<{
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <div className="igs-field">
             <label htmlFor="igs-claim-base">Base branch</label>
-            <select id="igs-claim-base" className="igs-select igs-mono" value={base} onChange={(e) => setBase(e.target.value)}>
-              {local.map((b) => (
-                <option key={b.fullName} value={b.name}>
-                  {b.name}
-                  {b.current ? " (live)" : ""}
-                </option>
-              ))}
-              {base && !local.some((b) => b.name === base) && <option value={base}>{base}</option>}
-            </select>
+            <Select
+              id="igs-claim-base"
+              value={base}
+              onChange={setBase}
+              options={[
+                ...local.map((b) => ({
+                  value: b.name,
+                  label: `${b.name}${b.current ? " (live)" : ""}`,
+                })),
+                ...(base && !local.some((b) => b.name === base) ? [{ value: base, label: base }] : []),
+              ]}
+            />
           </div>
           <div className="igs-field">
             <label htmlFor="igs-claim-branch">Branch name (optional)</label>
             <input
               id="igs-claim-branch"
-              className="igs-input igs-mono"
+              className="igs-input"
               placeholder={suggested}
               value={branch}
               onChange={(e) => setBranch(e.target.value)}
@@ -144,7 +148,7 @@ export const ClaimWorktreeModal: React.FC<{
           </div>
         </div>
         <span className="igs-field-hint">
-          Creates <span className="igs-mono">{branchName}</span> in an isolated linked worktree outside the Gateway scan path.
+          Creates <span>{branchName}</span> in an isolated linked worktree outside the Gateway scan path.
           Nothing reaches the live Gateway until you merge or import it.
         </span>
         {touched && error && (
@@ -200,7 +204,7 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
     };
   }, []);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:8088";
+  const origin = typeof window !== "undefined" && window.location.origin !== "null" ? window.location.origin : "http://localhost:8088";
   const authHeader = manifest?.authHeader || "X-Ignition-API-Token";
   const apiBase = manifest?.apiBasePath || "/data/git-studio/api";
 
@@ -240,7 +244,7 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
 
   return (
     <Modal
-      title="Connect an AI Agent"
+      title="Connect an AI agent"
       icon={<IconPlug size={16} />}
       onClose={onClose}
       maxWidth={680}
@@ -251,16 +255,28 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
       }
     >
       <div className="igs-connect-intro">
-        Agents (Claude Code, Codex, Gemini CLI…) talk to this Gateway through the bundled MCP server{" "}
-        <span className="igs-mono">tools/git-studio-mcp.mjs</span>. Every agent claims its own worktree, so it never edits
-        live resources — you review and merge from this sidebar.
-        {manifest && (
-          <span className="igs-connect-meta">
-            Module v{manifest.moduleVersion} · auth header <span className="igs-mono">{manifest.authHeader}</span> · repos{" "}
-            <span className="igs-mono">{manifest.repoIds.join(", ") || "—"}</span>
-          </span>
-        )}
+        Git Studio v0.4.0 lets agents list, read, write and delete files in isolated remote worktrees.
+        No Docker bind mount is required.
       </div>
+      <details className="igs-connect-details">
+        <summary>14 MCP tools</summary>
+        <ul>
+          <li><code>ignition_git_manifest</code></li>
+          <li><code>ignition_git_repos</code></li>
+          <li><code>ignition_git_claim_worktree</code></li>
+          <li><code>ignition_git_list_worktrees</code></li>
+          <li><code>ignition_git_list_worktree_files</code></li>
+          <li><code>ignition_git_read_worktree_file</code></li>
+          <li><code>ignition_git_write_worktree_file</code></li>
+          <li><code>ignition_git_delete_worktree_file</code></li>
+          <li><code>ignition_git_commit_worktree</code></li>
+          <li><code>ignition_git_set_worktree_status</code></li>
+          <li><code>ignition_git_diff_worktree</code></li>
+          <li><code>ignition_git_semantic_diff</code></li>
+          <li><code>ignition_git_conflicts</code></li>
+          <li><code>ignition_git_promote_worktree</code></li>
+        </ul>
+      </details>
 
       {error && (
         <div className="igs-field-hint" style={{ color: "var(--igs-amber)" }}>
@@ -274,22 +290,22 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
       )}
 
       <div className="igs-field">
-        <label>1 · MCP server config (Claude Code / Codex / Gemini)</label>
+        <label>MCP server configuration</label>
         <CodeBlock label="mcp.json" code={mcpConfig} />
         <span className="igs-field-hint">
-          Use an Ignition API token with Git Studio access; it is sent as <span className="igs-mono">{authHeader}</span>.
+          Use an Ignition API token with Git Studio access; it is sent as <span>{authHeader}</span>.
         </span>
       </div>
 
       <div className="igs-field">
-        <label>2 · Quick start with curl</label>
+        <label>Quick start with curl</label>
         <CodeBlock label="shell" code={curl} />
       </div>
 
       {manifest && manifest.endpoints.length > 0 && (
         <details className="igs-connect-details">
           <summary>{manifest.endpoints.length} agent endpoints</summary>
-          <ul className="igs-mono">
+          <ul>
             {manifest.endpoints.map((e) => (
               <li key={e}>{e}</li>
             ))}

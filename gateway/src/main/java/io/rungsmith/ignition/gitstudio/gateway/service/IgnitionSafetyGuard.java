@@ -1,5 +1,8 @@
 package io.rungsmith.ignition.gitstudio.gateway.service;
 
+import com.inductiveautomation.ignition.common.audit.AuditRecord;
+import com.inductiveautomation.ignition.common.util.AuditStatus;
+import com.inductiveautomation.ignition.gateway.audit.AuditRecordBuilder;
 import com.inductiveautomation.ignition.common.model.ApplicationScope;
 import com.inductiveautomation.ignition.gateway.clientcomm.ClientReqSession;
 import com.inductiveautomation.ignition.gateway.model.GatewayContext;
@@ -12,6 +15,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.*;
 
 public final class IgnitionSafetyGuard {
+    private static final Set<String> POLICY_ACTIONS = Set.of(
+            "agent.promote", "branch.merge", "branch.checkout", "branch.create",
+            "conflicts.complete", "conflicts.abort", "commit.restoreFile", "discard", "remote.pull");
+    private final Consumer<AuditRecord> audit;
     private final GatewayContext context;
     private final Supplier<List<DesignerSessionInfo>> sessions;
     private final BooleanSupplier protect;
@@ -26,10 +33,54 @@ public final class IgnitionSafetyGuard {
             Supplier<List<DesignerSessionInfo>> sessions,
             BooleanSupplier protect,
             Consumer<String> scan) {
+        this(context, sessions, protect, scan, null);
+    }
+
+    public IgnitionSafetyGuard(
+            GatewayContext context,
+            Supplier<List<DesignerSessionInfo>> sessions,
+            BooleanSupplier protect,
+            Consumer<String> scan,
+            Consumer<AuditRecord> audit) {
+        this.audit = audit;
         this.context = context;
         this.sessions = sessions;
         this.protect = protect;
         this.scan = scan;
+    }
+
+    public String checkLiveMutationPolicy(String actor, boolean apiTokenAuth, String action) {
+        var caller = new GitStudioService.CallerContext(
+                actor, "", ApplicationScope.GATEWAY, apiTokenAuth, Set.of(), null, true);
+        var decision = AccessPolicy.authorize(caller, action);
+        return decision.allowed() ? null : decision.reason();
+    }
+
+    public void recordAudit(String actor, String actorHost, int scope, String action, String repoId,
+            String summary, boolean ok, boolean securityFailure) {
+        if (audit == null && context == null) return;
+        try {
+            var status = securityFailure ? AuditStatus.BAD_SECURITY_CHECKS_FAILED
+                    : ok ? AuditStatus.GOOD : AuditStatus.BAD;
+            var record = new AuditRecordBuilder()
+                    .setActor(actor).setActorHost(actorHost).setOriginatingContext(scope)
+                    .setOriginatingSystem(gatewayName()).setTimestamp(new Date())
+                    .setAction(action).setActionTarget(repoId).setActionValue(summary)
+                    .setStatusCode(status.getRawValue()).build();
+            if (audit != null) {
+                audit.accept(record);
+                return;
+            }
+            var manager = context.getAuditManager();
+            var profile = repoId.startsWith(Constants.PROJECT_REPO_PREFIX)
+                    ? manager.getProfileForProject(repoId.substring(Constants.PROJECT_REPO_PREFIX.length()))
+                    : null;
+            if (profile == null) profile = manager.getGatewayAuditProfile();
+            if (profile != null) profile.audit(record);
+        } catch (Exception ex) {
+            org.slf4j.LoggerFactory.getLogger(IgnitionSafetyGuard.class)
+                    .warn("Could not audit Git Studio operation ({})", ex.getClass().getSimpleName());
+        }
     }
 
     public String gatewayName() {

@@ -8,8 +8,6 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.geom.RoundRectangle2D;
 import java.util.function.Supplier;
 
 /** Crisp rounded status/ref pill painted with the current {@link GitThemePalette}. */
@@ -117,13 +115,5 @@ public final class Pill extends JComponent {
     /** Convenience for tests. */
     public Color backgroundColor() {
         return colors.get().background();
-    }
-
-    static RoundRectangle2D shape(int x, int y, int w, int h) {
-        return new RoundRectangle2D.Float(x + 0.5f, y + 0.5f, w - 1f, h - 1f, h, h);
-    }
-
-    static void setRenderingHints(Graphics2D g2) {
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
     }
 }

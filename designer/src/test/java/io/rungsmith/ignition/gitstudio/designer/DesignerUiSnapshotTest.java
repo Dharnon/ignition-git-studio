@@ -101,7 +101,7 @@ class DesignerUiSnapshotTest {
 
         // left sidebar: working tree, agents, local branches
         var sidebar = workspace.getSidebar();
-        assertEquals("\u25cf 7 changed", sidebar.workingTreeText());
+        assertEquals("7 changed", sidebar.workingTreeText());
         assertEquals(2, sidebar.agentCount());
         assertEquals(5, sidebar.branchCount(), "local branches only");
         assertEquals("claude", workspace.getAgentWorktrees().get(0).meta().agentName());
@@ -155,8 +155,8 @@ class DesignerUiSnapshotTest {
         assertNotNull(review.selectedResource());
         assertTrue(review.getDiffViewer().highlightedRowCount() > 0, "Diff vs Live is rendered");
         assertTrue(review.getApplyButton().isEnabled());
-        assertTrue(review.getImportButton().isEnabled());
-        assertTrue(review.getSwitchButton().isEnabled());
+        assertFalse(review.getImportButton().isEnabled(), "legacy import disabled by default in v0.4.1");
+        assertFalse(review.getSwitchButton().isEnabled(), "legacy switch disabled by default in v0.4.1");
         assertEquals("Lock", review.getLockButton().getText());
         assertTrue(client.calls().stream().anyMatch(c -> c.endsWith("@worktree") && c.startsWith("diff:")));
     }
@@ -183,11 +183,12 @@ class DesignerUiSnapshotTest {
         assertFalse(workspace.getReloadBanner().isVisible());
         assertTrue(workspace.getRescanPill().isVisible());
 
+        // Legacy import & switch modes are disabled by default in v0.4.1
+        int beforeLegacy = client.calls().size();
         workspace.getReviewPanel().importResources();
-        assertTrue(client.calls().contains("agent.promote:" + claude + ":import:false:true"));
         workspace.getReviewPanel().switchDesigner();
-        assertTrue(client.calls().contains("agent.promote:" + claude + ":switch:false:true"));
-        assertEquals(3, reloads.get());
+        assertEquals(beforeLegacy, client.calls().size(), "legacy modes must not call promote");
+        assertEquals(1, reloads.get());
     }
 
     @Test
@@ -286,10 +287,10 @@ class DesignerUiSnapshotTest {
     @Test
     void statusBarPillShowsBranchChangesAndReadyAgents() {
         GitStatusBarWidget widget = workspace.getStatusBarWidget();
-        assertEquals("\u2387 main \u21911 \u00b7 \u25cf 7 \u00b7 1 agent ready", widget.getDisplayText());
+        assertEquals("main \u21911 \u00b7 7 changed \u00b7 1 agent ready", widget.getDisplayText());
 
         widget.update(new GitStatusBarWidget.State("main", false, 0, 0, 0, widget.getState().branches(), java.util.List.of()));
-        assertEquals("\u2387 main \u00b7 \u2713 clean", widget.getDisplayText());
+        assertEquals("main \u00b7 clean", widget.getDisplayText());
         workspace.refreshAll();
     }
 
@@ -297,13 +298,17 @@ class DesignerUiSnapshotTest {
     void quickSwitcherListsBranchesAgentsAndActions() {
         GitStatusBarWidget widget = workspace.getStatusBarWidget();
         JPopupMenu menu = widget.buildPopup();
+        for (String title : java.util.List.of("Switch branch", "Agent worktrees")) {
+            assertTrue(V03TestSupport.all(menu, JMenuItem.class).stream()
+                .anyMatch(entry -> !entry.isEnabled() && title.equals(entry.getText())));
+        }
         JMenuItem main = item(menu, "branch:main");
         assertFalse(main.isEnabled(), "current branch");
         JMenuItem hotfix = item(menu, "branch:hotfix/oee-query");
         assertTrue(hotfix.isEnabled());
         JMenuItem claude = item(menu, "agent:claude");
-        assertTrue(claude.getText().contains("Alarm Banner KPI redesign") && claude.getText().contains("READY"));
-        assertTrue(item(menu, "agent:codex").getText().contains("WORKING"));
+        assertTrue(claude.getText().contains("Alarm Banner KPI redesign") && claude.getText().contains("Ready"));
+        assertTrue(item(menu, "agent:codex").getText().contains("Working"));
         assertNotNull(item(menu, "quickCommit"));
         assertNotNull(item(menu, "openStudio"));
 
@@ -351,6 +356,16 @@ class DesignerUiSnapshotTest {
         workspace.getSidebar().activateAgent(0);
         assertTrue(workspace.getReviewPanel().getDiffViewer().highlightedRowCount() > 0);
         snapshot("v2-agent-review-dark.png");
+
+        // v0.5 visual Perspective diff snapshot (1600x900)
+        assertTrue(workspace.getReviewPanel().selectResource("Dashboards/AlarmBanner"));
+        workspace.getReviewPanel().getDiffViewer().setMode(DiffViewerPanel.Mode.VISUAL);
+        BufferedImage v5 = OffscreenRender.render(workspace, 1600, 900);
+        Path v5File = OffscreenRender.save(v5, OUTPUT, "v5-visual-diff-dark.png");
+        assertTrue(Files.size(v5File) > 5_000, "v5-visual-diff-dark.png should not be tiny");
+        assertEquals(1600, v5.getWidth());
+        assertEquals(900, v5.getHeight());
+        assertTrue(OffscreenRender.distinctColors(v5) > 60, "v5 visual diff must have rich content");
 
         workspace.showView("changes");
         workspace.getChangesPanel().selectUnstagedFile(MockGitStudioClient.VIEW_OVERVIEW);

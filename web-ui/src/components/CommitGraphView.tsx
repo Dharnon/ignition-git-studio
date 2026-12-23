@@ -18,6 +18,7 @@ import {
   scopeLabel,
 } from "../utils/format";
 import { DiffViewer } from "./DiffViewer";
+import { Select, SelectOption } from "./Select";
 import {
   IconCherryPick,
   IconChevronDown,
@@ -54,42 +55,95 @@ import {
 /* ==================== Graph geometry ==================== */
 
 const ROW_H = 28;
-const LANE_W = 14;
-const LANE_PAD = 10;
-const NODE_R = 4;
+const LANE_W = 16;
+const LANE_PAD = 11;
 
 const laneX = (lane: number) => LANE_PAD + lane * LANE_W;
 
-function edgePath(x1: number, y1: number, x2: number, y2: number): string {
-  if (x1 === x2) return `M${x1} ${y1}L${x2} ${y2}`;
-  const ym = (y1 + y2) / 2;
-  return `M${x1} ${y1}C${x1} ${ym},${x2} ${ym},${x2} ${y2}`;
+function edgeAbovePath(x1: number, x2: number, cy: number): string {
+  if (x1 === x2) return `M${x1} 0L${x2} ${cy}`;
+  const dx = x2 - x1;
+  const r = Math.min(8, Math.abs(dx) * 0.5, cy - 1);
+  return `M${x1} 0L${x1} ${cy - r}Q${x1} ${cy} ${x1 + Math.sign(dx) * r} ${cy}L${x2} ${cy}`;
+}
+
+function edgeBelowPath(e: GraphEdge, x1: number, x2: number, cy: number): string {
+  if (x1 === x2) return `M${x1} ${cy}L${x2} ${ROW_H}`;
+  if (e.merge || e.toLane > e.fromLane) {
+    const dx = x2 - x1;
+    const r = Math.min(8, Math.abs(dx) * 0.5, ROW_H - cy - 1);
+    return `M${x1} ${cy}L${x2 - Math.sign(dx) * r} ${cy}Q${x2} ${cy} ${x2} ${cy + r}L${x2} ${ROW_H}`;
+  }
+  return `M${x1} ${cy}C${x1} ${ROW_H - 3},${x2} ${cy + 3},${x2} ${ROW_H}`;
 }
 
 const GraphCell: React.FC<{ row: GraphRow; width: number }> = React.memo(({ row, width }) => {
   const cy = ROW_H / 2;
   const color = laneColor(row.colorIndex);
   const cx = laneX(row.lane);
-  // Lines overshoot the row by 2px so adjacent rows join without hairline gaps.
-  const top = -2;
-  const bottom = ROW_H + 2;
 
-  const renderEdge = (e: GraphEdge, above: boolean, idx: number) => {
-    const d = above
-      ? edgePath(laneX(e.fromLane), top, laneX(e.toLane), cy)
-      : edgePath(laneX(e.fromLane), cy, laneX(e.toLane), bottom);
-    return (
+  // Merge straight vertical segments that continue across the row midpoint with the same lane & color.
+  const straightAbove = new Map<number, GraphEdge>();
+  row.edgesAbove.forEach((e) => {
+    if (e.fromLane === e.toLane && !straightAbove.has(e.fromLane)) {
+      straightAbove.set(e.fromLane, e);
+    }
+  });
+  const mergedLanes = new Set<number>();
+  const continuousPaths: React.ReactNode[] = [];
+  const remainingBelow: GraphEdge[] = [];
+
+  row.edgesBelow.forEach((e, idx) => {
+    if (e.fromLane === e.toLane) {
+      const above = straightAbove.get(e.fromLane);
+      if (above && above.colorIndex === e.colorIndex && !mergedLanes.has(e.fromLane)) {
+        mergedLanes.add(e.fromLane);
+        const x = laneX(e.fromLane);
+        continuousPaths.push(
+          <path
+            key={`m${idx}`}
+            d={`M${x} 0L${x} ${ROW_H}`}
+            fill="none"
+            stroke={laneColor(e.colorIndex)}
+            strokeWidth={1.75}
+            strokeLinecap="butt"
+            strokeOpacity={e.merge || above.merge ? 0.9 : 1}
+          />
+        );
+        return;
+      }
+    }
+    remainingBelow.push(e);
+  });
+
+  const remainingAbove = row.edgesAbove.filter(
+    (e) => !(e.fromLane === e.toLane && mergedLanes.has(e.fromLane) && straightAbove.get(e.fromLane) === e)
+  );
+
+  const straightPaths: React.ReactNode[] = [...continuousPaths];
+  const curvedPaths: React.ReactNode[] = [];
+
+  const pushEdge = (e: GraphEdge, above: boolean, idx: number) => {
+    const x1 = laneX(e.fromLane);
+    const x2 = laneX(e.toLane);
+    const d = above ? edgeAbovePath(x1, x2, cy) : edgeBelowPath(e, x1, x2, cy);
+    const node = (
       <path
         key={`${above ? "a" : "b"}${idx}`}
         d={d}
         fill="none"
         stroke={laneColor(e.colorIndex)}
         strokeWidth={1.75}
-        strokeLinecap="round"
+        strokeLinecap="butt"
         strokeOpacity={e.merge ? 0.9 : 1}
       />
     );
+    if (x1 === x2) straightPaths.push(node);
+    else curvedPaths.push(node);
   };
+
+  remainingAbove.forEach((e, i) => pushEdge(e, true, i));
+  remainingBelow.forEach((e, i) => pushEdge(e, false, i));
 
   return (
     <svg
@@ -97,20 +151,29 @@ const GraphCell: React.FC<{ row: GraphRow; width: number }> = React.memo(({ row,
       width={width}
       height={ROW_H}
       viewBox={`0 0 ${width} ${ROW_H}`}
+      shapeRendering="geometricPrecision"
       aria-hidden="true"
     >
-      {row.edgesAbove.map((e, i) => renderEdge(e, true, i))}
-      {row.edgesBelow.map((e, i) => renderEdge(e, false, i))}
+      {straightPaths}
+      {curvedPaths}
       {row.head && (
-        <circle cx={cx} cy={cy} r={NODE_R + 3} fill="none" stroke={color} strokeWidth={1.5} strokeOpacity={0.85} />
+        <circle cx={cx} cy={cy} r={6.5} fill="none" stroke={color} strokeWidth={1.5} strokeOpacity={0.7} />
       )}
       {row.mergeCommit ? (
         <>
-          <circle cx={cx} cy={cy} r={NODE_R + 0.5} fill="var(--igs-bg)" stroke={color} strokeWidth={1.6} />
-          <circle cx={cx} cy={cy} r={1.9} fill="none" stroke={color} strokeWidth={1.4} />
+          <circle cx={cx} cy={cy} r={4.25} fill="var(--igs-bg)" />
+          <circle
+            cx={cx}
+            cy={cy}
+            r={4.25}
+            fill="var(--igs-row-bg, var(--igs-bg))"
+            stroke={color}
+            strokeWidth={1.75}
+          />
+          <circle cx={cx} cy={cy} r={1.6} fill={color} />
         </>
       ) : (
-        <circle cx={cx} cy={cy} r={NODE_R} fill={color} stroke="var(--igs-bg)" strokeWidth={1.25} />
+        <circle cx={cx} cy={cy} r={3.75} fill={color} />
       )}
     </svg>
   );
@@ -124,7 +187,7 @@ export const RefPill: React.FC<{ badge: RefBadge }> = ({ badge }) => {
     case "HEAD":
       return (
         <span className="igs-ref igs-ref-head" title="HEAD">
-          HEAD
+          Current
         </span>
       );
     case "LOCAL_BRANCH":
@@ -394,7 +457,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                 will be rewritten to match this commit.
               </>
             ),
-            confirmLabel: "Checkout Commit",
+            confirmLabel: "Checkout commit",
             tone: "warning",
             onConfirm: () => {
               doIt();
@@ -407,11 +470,11 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
       merge: (c) => {
         const source = mergeSourceOf(c);
         onConfirm({
-          title: "Merge into Current Branch",
+          title: "Merge into current branch",
           message: (
             <>
-              Merge <span className="igs-mono">{source === c.sha ? c.shortSha : source}</span> into{" "}
-              <span className="igs-mono">{currentBranch || "HEAD"}</span>? The live Gateway tree will be
+              Merge <span>{source === c.sha ? c.shortSha : source}</span> into{" "}
+              <span>{currentBranch || "HEAD"}</span>? The live Gateway tree will be
               updated and a rescan triggered.
             </>
           ),
@@ -426,11 +489,11 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
       },
       cherryPick: (c) =>
         onConfirm({
-          title: "Cherry-Pick Commit",
+          title: "Cherry-pick commit",
           message: (
             <>
               Apply the changes of <span className="igs-mono">{c.shortSha}</span> “{c.subject}” onto{" "}
-              <span className="igs-mono">{currentBranch || "HEAD"}</span>?
+              <span>{currentBranch || "HEAD"}</span>?
             </>
           ),
           confirmLabel: "Cherry-Pick",
@@ -441,7 +504,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
         }),
       revert: (c) =>
         onConfirm({
-          title: "Revert Commit",
+          title: "Revert commit",
           message: (
             <>
               Create a new commit that undoes <span className="igs-mono">{c.shortSha}</span> “{c.subject}”?
@@ -460,15 +523,15 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
 
   const restoreFile = (c: CommitInfo, path: string) =>
     onConfirm({
-      title: "Restore File from Commit",
+      title: "Restore file from commit",
       message: (
         <>
-          Overwrite <span className="igs-mono">{fileName(path)}</span> in the live working tree with its version from{" "}
+          Overwrite <span>{fileName(path)}</span> in the live working tree with its version from{" "}
           <span className="igs-mono">{c.shortSha}</span> “{c.subject}”? The change shows up as uncommitted in Changes and
           Ignition rescans the resource.
         </>
       ),
-      confirmLabel: "Restore File",
+      confirmLabel: "Restore file",
       tone: "warning",
       onConfirm: () => {
         onAction(`Restore ${fileName(path)}`, (force) => gitApi.restoreCommitFile(repoId, c.sha, path, force), {
@@ -487,14 +550,14 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
     const isHeadCommit = c.sha === graph?.headSha;
     return [
       { label: "Checkout", icon: <IconGitCommit size={13} />, onSelect: () => handlers.checkout(c), disabled: busy || isHeadCommit },
-      { label: "New Branch…", icon: <IconGitBranch size={13} />, onSelect: () => handlers.newBranch(c), disabled: busy },
-      { label: "New Worktree…", icon: <IconWorktree size={13} />, onSelect: () => handlers.newWorktree(c), disabled: busy },
+      { label: "New branch…", icon: <IconGitBranch size={13} />, onSelect: () => handlers.newBranch(c), disabled: busy },
+      { label: "New worktree…", icon: <IconWorktree size={13} />, onSelect: () => handlers.newWorktree(c), disabled: busy },
       { label: "", separator: true },
       { label: "Merge into Current", icon: <IconGitMerge size={13} />, onSelect: () => handlers.merge(c), disabled: busy || isHeadCommit },
       { label: "Cherry-Pick", icon: <IconCherryPick size={13} />, onSelect: () => handlers.cherryPick(c), disabled: busy || isHeadCommit },
       { label: "Revert", icon: <IconUndo size={13} />, onSelect: () => handlers.revert(c), disabled: busy, danger: true },
       { label: "", separator: true },
-      { label: "Create Tag…", icon: <IconTag size={13} />, onSelect: () => handlers.tag(c), disabled: busy },
+      { label: "Create tag…", icon: <IconTag size={13} />, onSelect: () => handlers.tag(c), disabled: busy },
       { label: "Copy SHA", icon: <IconCopy size={13} />, onSelect: () => copySha(c.sha) },
     ];
   };
@@ -504,6 +567,16 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
   const graphWidth = Math.max(56, LANE_PAD * 2 + (maxLanes - 1) * LANE_W + 4);
   const localBranches = branches.filter((b) => !b.remote);
   const remoteBranches = branches.filter((b) => b.remote);
+  const branchOptions = useMemo<SelectOption[]>(() => {
+    const opts: SelectOption[] = [{ value: "", label: "All branches" }];
+    for (const b of localBranches) {
+      opts.push({ value: b.name, label: `${b.current ? "Current: " : ""}${b.name}`, group: "Local" });
+    }
+    for (const b of remoteBranches) {
+      opts.push({ value: b.name, label: b.name, group: "Remote" });
+    }
+    return opts;
+  }, [localBranches, remoteBranches]);
   const selectedRow = rows.find((r) => r.commit.sha === selectedSha) || null;
   const commit = detail?.commit || selectedRow?.commit || null;
   const detailGroups = useMemo(() => groupFilesByResource(detail?.files || []), [detail]);
@@ -521,34 +594,14 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
       {/* Toolbar */}
       <div className="igs-toolbar">
         <div className="igs-toolbar-group">
-          <select
-            className="igs-select igs-select-sm"
+          <Select
+            size="sm"
             aria-label="Filter by branch"
             value={branchFilter}
-            onChange={(e) => setBranchFilter(e.target.value)}
+            onChange={setBranchFilter}
+            options={branchOptions}
             style={{ minWidth: 140, maxWidth: 220 }}
-          >
-            <option value="">All branches</option>
-            {localBranches.length > 0 && (
-              <optgroup label="Local">
-                {localBranches.map((b) => (
-                  <option key={b.fullName} value={b.name}>
-                    {b.current ? "● " : ""}
-                    {b.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-            {remoteBranches.length > 0 && (
-              <optgroup label="Remote">
-                {remoteBranches.map((b) => (
-                  <option key={b.fullName} value={b.name}>
-                    {b.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
+          />
           <div className="igs-search-box">
             <IconSearch size={13} />
             <input
@@ -616,7 +669,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
             {graphError ? (
               <div className="igs-empty-pane" style={{ minHeight: 220 }}>
                 <span style={{ color: "var(--igs-danger)" }}>Failed to load commit graph</span>
-                <span className="igs-mono" style={{ fontSize: 11.5 }}>
+                <span style={{ fontSize: 11.5 }}>
                   {graphError}
                 </span>
                 <button type="button" className="igs-btn igs-btn-sm" onClick={() => loadGraph()}>
@@ -717,7 +770,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                     title="Copy full SHA"
                   >
                     <IconCopy size={11} />
-                    {commit.sha.slice(0, 12)}
+                    {commit.sha.slice(0, 7)}
                   </button>
                   {commit.parentShas.length > 0 && (
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
@@ -752,10 +805,10 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
                     <IconGitCommit size={12} /> Checkout
                   </button>
                   <button type="button" className="igs-btn igs-btn-sm" disabled={busy} onClick={() => handlers.newBranch(commit)}>
-                    <IconGitBranch size={12} /> New Branch
+                    <IconGitBranch size={12} /> New branch
                   </button>
-                  <button type="button" className="igs-btn igs-btn-teal igs-btn-sm" disabled={busy} onClick={() => handlers.newWorktree(commit)}>
-                    <IconWorktree size={12} /> New Worktree
+                  <button type="button" className="igs-btn igs-btn-sm" disabled={busy} onClick={() => handlers.newWorktree(commit)}>
+                    <IconWorktree size={12} /> New worktree
                   </button>
                   <button type="button" className="igs-btn igs-btn-sm" disabled={busy || commit.sha === graph?.headSha} onClick={() => handlers.merge(commit)}>
                     <IconGitMerge size={12} /> Merge
@@ -775,7 +828,7 @@ export const CommitGraphView: React.FC<CommitGraphViewProps> = ({
 
             <div className="igs-inspector-files">
               <div className="igs-section-header">
-                <span>Changed Ignition Resources</span>
+                <span>Changed resources</span>
                 {detailLoading && <IconRefresh size={12} className="igs-spin" />}
               </div>
               {detailError ? (

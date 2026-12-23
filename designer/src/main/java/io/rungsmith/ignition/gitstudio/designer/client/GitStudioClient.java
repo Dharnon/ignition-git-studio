@@ -9,6 +9,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictListRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.CommitDetailResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.GraphResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.KnownHostEntry;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.MergePreviewResult;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.OverviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
@@ -16,6 +18,10 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.SemanticDiffRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 
@@ -145,10 +151,37 @@ public interface GitStudioClient {
         return unsupported();
     }
 
+    /** Validates an agent worktree for JSON/syntax/secret issues ({@code agent.validate}). */
+    default ValidationReport validateWorktree(String repoId, String worktreePath) {
+        return new ValidationReport(false, List.of(
+            new ValidationIssue(worktreePath, "UNSUPPORTED", 0, 0, "Worktree validation is not supported by this client")));
+    }
+
+    /** Previews a 3-way merge of an agent worktree into live ({@code agent.mergePreview}). */
+    default MergePreviewResult mergePreview(String repoId, String worktreePath) {
+        return new MergePreviewResult(false, null, null, null, List.of(), List.of());
+    }
+
+    /** Renews the lease on an agent worktree ({@code agent.renewLease}). */
+    default ActionResponse renewAgentLease(String repoId, String worktreePath) {
+        return unsupported();
+    }
+
+    /** Records human approval bound to {@code expectedSha} ({@code agent.approve}). */
+    default ActionResponse approveAgentWorktree(String repoId, String worktreePath, String expectedSha) {
+        return unsupported();
+    }
+
     /** Promotes an agent worktree to live; {@code mode} is {@code merge}, {@code import} or {@code switch}. */
     default ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, boolean cleanup,
                                                 boolean force) {
         return unsupported();
+    }
+
+    /** Promotes an agent worktree to live bound to an approved commit SHA ({@code agent.promote}). */
+    default ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, String expectedSha,
+                                                boolean cleanup, boolean force) {
+        return promoteAgentWorktree(repoId, worktreePath, mode, cleanup, force);
     }
 
     /** Restores one file from a commit into the live files ({@code commit.restoreFile}). */
@@ -198,6 +231,21 @@ public interface GitStudioClient {
         return unsupported();
     }
 
+    /** Lists trusted SSH known_hosts entries ({@code ssh.knownHosts.list}). */
+    default List<KnownHostEntry> listKnownHosts() {
+        return List.of();
+    }
+
+    /** Pins a trusted SSH host key ({@code ssh.knownHosts.add}). */
+    default ActionResponse addKnownHost(String host, String keyType, String keyBase64) {
+        return unsupported();
+    }
+
+    /** Removes a trusted SSH host key ({@code ssh.knownHosts.remove}). */
+    default ActionResponse removeKnownHost(String host) {
+        return unsupported();
+    }
+
     /** Semantic Ignition diff (Perspective views, tags, config JSON) of one file ({@code diff.semantic}). */
     default SemanticDiffResponse semanticDiff(String repoId, String path, boolean staged, String commitSha,
                                               String worktreePath) {
@@ -207,6 +255,23 @@ public interface GitStudioClient {
     /** Compare / pull-request URL for a branch ({@code pr.link}). */
     default PrLinkInfo prLink(String repoId, String branch, String baseBranch, String remote) {
         return new PrLinkInfo(false, "unknown", remote, branch, baseBranch, null, "Pull-request links are not supported by this client");
+    }
+
+    // ------------------------------------------------------------------ v0.5: visual Perspective previews
+
+    /** Lists stored Perspective visual preview captures for an agent worktree ({@code agent.listPreviews}). */
+    default VisualPreviewResponse listVisualPreviews(String repoId, String worktreePath, String resourcePath) {
+        return new VisualPreviewResponse(repoId, worktreePath, null, List.of());
+    }
+
+    /** Downloads a single preview PNG ({@code before}, {@code after}, or {@code diff}) as base64 ({@code agent.previewImage}). */
+    default VisualPreviewImageData getVisualPreviewImage(String repoId, String worktreePath, String captureId, String kind) {
+        throw new GitStudioException("Visual preview images are not supported by this client");
+    }
+
+    /** Deletes one or all stored visual preview captures ({@code agent.deletePreview}). */
+    default ActionResponse deleteVisualPreview(String repoId, String worktreePath, String captureId, String expectedHeadSha) {
+        return unsupported();
     }
 
     private static ActionResponse unsupported() {

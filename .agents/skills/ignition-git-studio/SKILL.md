@@ -1,61 +1,44 @@
 ---
 name: ignition-git-studio
 description: >-
-  Connect an AI coding agent to an Ignition 8.3 Gateway running Ignition Git Studio (v0.3.0)
+  Connect an AI coding agent to an Ignition 8.3 Gateway running Ignition Git Studio (v0.5.0)
   to edit Ignition projects, Perspective views, Python scripts, Named Queries, tags/UDTs, and
-  Gateway configuration safely in parallel inside isolated Git worktrees. Use whenever the user
-  asks an agent to work on Ignition 8.3 resources, claim a Git Studio worktree, inspect semantic
-  diffs, check merge conflicts, or collaborate alongside other agents and Ignition Designer users.
+  project resources safely in parallel inside isolated, leased Git worktrees. Use whenever the
+  user asks an agent to work on Ignition 8.3 resources, claim a Git Studio worktree, validate
+  Ignition JSON, inspect semantic diffs, preview 3-way merges, or collaborate alongside other
+  agents and Ignition Designer users.
 ---
 
-# Ignition Git Studio — Agent Workflow Skill
+# Ignition Git Studio — Agent Workflow Skill (v0.5.0)
 
 Use this skill to collaborate safely in parallel with human engineers in **Ignition Designer** and
-other AI agents (Claude, Codex, Gemini, T3 Code, Rungsmith) against an **Ignition 8.3** Gateway
-running **Ignition Git Studio**.
+other AI agents against an **Ignition 8.3.11+** Gateway running **Ignition Git Studio v0.5.0**.
+
+> **Security Requirement:** Run Ignition **8.3.11 or newer** (`CVE-2026-114938` / Java4Shell).
+> The Gateway logs a startup warning if running an older 8.3 build.
 
 ## Environment & Prerequisites
 
 Required environment variables (ask the user if missing — never hardcode tokens):
 
 - `IGNITION_URL` — Gateway base URL (default: `http://127.0.0.1:8088`)
-- `IGNITION_API_TOKEN` — Ignition 8.3 API token (`Platform → Security → API Keys`, `READ`/`WRITE`)
-- `IGNITION_DEFAULT_REPO` *(optional)* — e.g. `project:PlantSCADA` or `gateway-data`
-- `IGNITION_WORKTREES_HOST_DIR` *(optional)* — Host path bind-mounted to the Gateway's
-  `data/git-worktrees` directory when Ignition runs in Docker (adds a `hostPath` field to `claim`
-  and `list` output)
+- `IGNITION_API_TOKEN` — Ignition 8.3 API token (`X-Ignition-API-Token`, scoped strictly to `AGENT` role by default)
+- `IGNITION_DEFAULT_REPO` — Explicit target repoId (e.g. `project:PlantSCADA`). Required if `--repo` / `repoId` is omitted.
+- `IGNITION_WORKTREES_HOST_DIR` *(optional)* — Host path bind-mounted to `data/git-worktrees` in Docker.
 
-## Choose Your Connection Method
+## Authorization & Safety Model (v0.5.0)
 
-1. **MCP tools (preferred when mounted):** If `ignition_git_*` tools are available, call them
-   directly. See [references/api-and-mcp.md](./references/api-and-mcp.md) for setup and schemas.
-2. **Bundled zero-dependency CLI (works in any shell-capable agent, Node 22+):**
-   Use [scripts/git-studio-cli.mjs](./scripts/git-studio-cli.mjs) — no `npm install` or MCP config needed.
-3. **Direct REST API (fallback):** `GET`/`POST` under `${IGNITION_URL}/data/git-studio/api/*`
-   with header `X-Ignition-API-Token`. See [references/api-and-mcp.md](./references/api-and-mcp.md).
-
-## 5 Non-Negotiable Safety Rules
-
-1. **Never edit live `data/projects/...` or `data/config/...` directly.** Always claim an isolated
-   worktree first and edit only inside that worktree.
-2. **Check sibling agents before editing.** Run `list` (`ignition_git_list_worktrees`) so parallel
-   agents do not collide on the same Ignition resource.
-3. **Respect Docker path mapping.** When `IGNITION_WORKTREES_HOST_DIR` is set, edit local files
-   under `hostPath`, **but always pass the Gateway's canonical `worktree.path`** back to API/MCP
-   calls (`commit`, `status`, `diff`, `semantic-diff`, `promote`).
-4. **Never override safety blocks on your own.** If the Gateway returns `WARNING_SENSITIVE`,
-   `WARNING_DESIGNERS_CONNECTED`, or `PROTECTED_MODE`, stop and ask the user before passing
-   `--force-sensitive` or `--force`.
-5. **Do not promote to live unasked.** Leave your worktree committed with `markReady: true`
-   (`READY`) so the engineer reviews the Semantic Diff in Ignition Designer and chooses
-   **Apply & Merge to Live**, **Import Resources**, or **Push & PR**.
+- **Deny-by-default RBAC:** Every API/RPC action maps to `AGENT`, `REVIEWER`, `RELEASER`, or `ADMIN`.
+- **API tokens default strictly to `AGENT`.** They can only access allowed project repos (`gateway-data` is hidden/blocked unless `-Dgitstudio.allowAgentGatewayData=true`), only see/edit worktrees they own, only edit allowed Ignition project resource paths, and cannot approve or promote commits.
+- **No silent overrides:** Secret scanning (`SECRET_DETECTED`) and strict Ignition resource validation (`INVALID_JSON` / `VALIDATION_FAILED`) are enforced on every write, commit, approval, and promotion.
+- **SHA-bound human approval & transactional promotion:** A human `REVIEWER`/`ADMIN` must run `approve` on a clean `READY` worktree before a human `RELEASER`/`ADMIN` promotes the exact approved SHA via `mode=merge` (with backup ref creation and automatic rollback on failure).
 
 ## Standard Parallel Workflow (Steps 1–6)
 
 Replace `CLI` below with `node <skill-dir>/scripts/git-studio-cli.mjs` (or call the equivalent
 `ignition_git_*` MCP tool).
 
-### 1. Discover Repositories & Sibling Worktrees
+### 1. Discover Repositories & Own Worktrees
 
 ```bash
 CLI manifest
@@ -63,83 +46,94 @@ CLI repos
 CLI list --repo project:PlantSCADA
 ```
 
-Confirm your target `repoId` is initialized and note which resources other active (`WORKING` /
-`READY`) agents are already modifying.
+Always pass explicit `--repo` (or set `IGNITION_DEFAULT_REPO`).
 
-### 2. Claim Your Isolated Worktree
-
-Use a distinct `--agent` name (`claude`, `codex`, `gemini`, etc.) and a short descriptive `--task`:
+### 2. Claim Your Isolated, Leased Worktree
 
 ```bash
-CLI claim --repo project:PlantSCADA --agent claude --task "Alarm Banner KPI redesign"
+CLI claim --repo project:PlantSCADA --agent claude --task "Alarm Banner KPI redesign" \
+  --reserved com.inductiveautomation.perspective/views/Alarms/AlarmBanner
 ```
 
-Save both:
-- `worktree.worktree.path` (canonical Gateway path for API/MCP calls)
-- `worktree.hostPath` (local path to edit on the host when `IGNITION_WORKTREES_HOST_DIR` is set)
-- `worktree.worktree.branch` (your isolated branch, e.g. `agent/claude/alarm-banner-kpi-redesign`)
+Optional `--reserved` prevents sibling worktrees from reserving overlapping Ignition resources (`RESOURCE_RESERVED`).
+Save `worktree.worktree.path`, `worktree.meta.leaseExpiresEpochSeconds`, and `worktree.worktree.branch`.
 
-### 3. Edit Ignition Resources Inside the Worktree Only
-
-Edit only files inside your claimed worktree (`hostPath` if present, otherwise `worktree.path`):
-
-- Perspective Views: `com.inductiveautomation.perspective/views/<Path>/view.json` (+ `resource.json`)
-- Script Libraries: `ignition/script-python/<pkg>/code.py` (+ `resource.json`)
-- Named Queries: `ignition/named-query/<Path>/query.sql` (+ `resource.json`)
-- Tags/UDTs & 8.3 JSON config: preserve valid JSON structure and `resource.json` metadata when
-  adding new resources (layout details in [references/api-and-mcp.md](./references/api-and-mcp.md)).
-
-### 4. Self-Review With Semantic Diff & Text Diff
-
-Inspect every changed resource before committing:
+### 3. Edit Allowed Ignition Resources Inside Your Worktree Only
 
 ```bash
-# Structural diff for Perspective views, tags/UDTs, manifests, and 8.3 JSON config
-CLI semantic-diff --repo project:PlantSCADA --worktree "<GATEWAY_WORKTREE_PATH>" \
-  --path "com.inductiveautomation.perspective/views/Alarms/AlarmBanner"
+CLI files --repo project:PlantSCADA --worktree "$WT" --prefix ignition/script-python/ --offset 0 --limit 200
+CLI read-file --repo project:PlantSCADA --worktree "$WT" --path ignition/script-python/demo/code.py
+CLI write-file --repo project:PlantSCADA --worktree "$WT" --path ignition/script-python/demo/code.py \
+  --file ./code.py --expected-sha "$HEAD_SHA"
+CLI delete-file --repo project:PlantSCADA --worktree "$WT" --path ignition/script-python/demo/old.py \
+  --expected-sha "$HEAD_SHA"
+```
 
-# Line diff for Python scripts, SQL queries, or raw files
-CLI diff --repo project:PlantSCADA --worktree "<GATEWAY_WORKTREE_PATH>" \
+- Pass `--expected-sha` for optimistic concurrency (`409 STALE_REVISION` if HEAD moved).
+- Renew long-running worktrees with `CLI renew-lease --repo project:PlantSCADA --worktree "$WT"`.
+- Allowed paths include `project.json`, `tags.json`, `com.inductiveautomation.perspective/`,
+  `com.inductiveautomation.vision/`, `ignition/script-python/`, `ignition/named-query/`,
+  `ignition/global-props/`, and `ignition/webdev/`.
+
+### 4. Validate, Preview Merge & Self-Review
+
+```bash
+CLI validate --repo project:PlantSCADA --worktree "$WT"
+CLI merge-preview --repo project:PlantSCADA --worktree "$WT"
+CLI semantic-diff --repo project:PlantSCADA --worktree "$WT" \
+  --path "com.inductiveautomation.perspective/views/Alarms/AlarmBanner"
+CLI diff --repo project:PlantSCADA --worktree "$WT" \
   --path "ignition/named-query/OEE/Summary"
 ```
 
-Verify only intended files changed and no credentials/secrets were introduced.
+#### Visual Preview Capture (Perspective Views, v0.5.0)
+
+Render isolated before/after/diff PNGs with headless Chromium + zero-dependency `png-diff.mjs`
+and attach them to the worktree for human review:
+
+```bash
+# Render changed Perspective views via sandbox container or host projects dir
+node tools/git-studio-preview.mjs \
+  --repo project:PlantSCADA --worktree "$WT" \
+  --sandbox-url http://127.0.0.1:8088 \
+  --sandbox-container ignition-sandbox \
+  --viewports desktop,mobile \
+  --note "AlarmBanner KPI redesign"
+
+# Or via CLI helper:
+CLI render-preview --repo project:PlantSCADA --worktree "$WT" --sandbox-projects-dir /path/to/data/projects
+CLI previews --repo project:PlantSCADA --worktree "$WT"
+```
+
+Use `--dry-run --out-dir ./previews` to inspect PNGs locally without uploading.
+Pass `--docker-image inductiveautomation/ignition:8.3.11` to spin up a disposable sandbox container
+(always removed on exit).
 
 ### 5. Commit & Mark `READY`
 
 ```bash
-CLI commit --repo project:PlantSCADA --worktree "<GATEWAY_WORKTREE_PATH>" \
-  --message "Add KPI counter strip to AlarmBanner view" --ready
+CLI commit --repo project:PlantSCADA --worktree "$WT" \
+  --message "Add KPI counter strip to AlarmBanner view" --ready --expected-sha "$HEAD_SHA"
 ```
 
-If you need to leave extra context for the reviewer without creating another commit:
+If you edit or commit again later, any prior SHA approval is automatically invalidated.
+Agents may only set status to `WORKING`, `READY`, or `ABANDONED` (never `MERGED`).
+
+### 6. Human Approval & Promotion (Not Agent Actions)
+
+Report `repoId`, `branch`, `worktreePath`, commit SHA, validation result, and `merge-preview`
+summary to the engineer. A human reviewer/releaser completes:
 
 ```bash
-CLI status --repo project:PlantSCADA --worktree "<GATEWAY_WORKTREE_PATH>" \
-  --state READY --note "Updated AlarmBanner height 44->56 and added ia.display.kpi"
+# REVIEWER or ADMIN
+CLI approve --repo project:PlantSCADA --worktree "$WT" --expected-sha "$COMMIT_SHA"
+
+# RELEASER or ADMIN (creates backup ref, merges exact approved SHA, rolls back on failure)
+CLI promote --repo project:PlantSCADA --worktree "$WT" --mode merge --expected-sha "$COMMIT_SHA"
 ```
-
-### 6. Report Back Concisely
-
-Share with the user:
-- `repoId`, `branch`, `worktreePath` (and `hostPath` if mapped)
-- Commit SHA returned in `detail`
-- Summary of semantic/line changes verified in step 4
-- Confirmation that the worktree is `READY` for review in Designer's **Git Studio** sidebar or
-  bottom **StatusBar** pill (and mention `conflicts` if any overlap was detected).
-
-## Rework & Merge Conflicts
-
-- **Follow-up changes:** Keep working on the **same** claimed worktree and run `commit --ready`
-  again instead of claiming a duplicate worktree.
-- **Checking conflicts:** Run `CLI conflicts --repo project:PlantSCADA` before switching or
-  reporting completion if a sibling worktree changed the same resource.
-- **Optional PR link (only if asked):** `CLI pr-link --repo project:PlantSCADA --branch "<branch>"`.
-- **Promotion (only on explicit user instruction):**
-  `CLI promote --repo project:PlantSCADA --worktree "<GATEWAY_WORKTREE_PATH>" --mode merge`.
 
 ## References
 
 - CLI helper: [scripts/git-studio-cli.mjs](./scripts/git-studio-cli.mjs)
-- MCP config, full REST table, action codes, Ignition 8.3 layout & parallel prompt templates:
+- MCP config, full REST table, RBAC matrix, action codes & SSH `known_hosts` guide:
   [references/api-and-mcp.md](./references/api-and-mcp.md)

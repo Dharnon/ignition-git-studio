@@ -16,6 +16,8 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictListRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.CommitDetailResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.GraphResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.KnownHostEntry;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.MergePreviewResult;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.OverviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
@@ -23,6 +25,9 @@ import io.rungsmith.ignition.gitstudio.common.model.GitModels.SemanticDiffRespon
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StashEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.StatusResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 
@@ -46,6 +51,7 @@ public final class RpcGitStudioClient implements GitStudioClient {
     private static final Type AGENT_WORKTREE_LIST = new TypeToken<List<AgentWorktreeInfo>>() {}.getType();
     private static final Type REMOTE_LIST = new TypeToken<List<RemoteInfo>>() {}.getType();
     private static final Type SSH_KEY_LIST = new TypeToken<List<SshKeyInfo>>() {}.getType();
+    private static final Type KNOWN_HOST_LIST = new TypeToken<List<KnownHostEntry>>() {}.getType();
 
     private final Supplier<GitStudioRpc> rpcSupplier;
     private volatile GitStudioRpc rpc;
@@ -82,6 +88,9 @@ public final class RpcGitStudioClient implements GitStudioClient {
     private static Map<String, Object> args(String repoId, Object... keyValues) {
         Map<String, Object> map = new LinkedHashMap<>();
         if (repoId != null) {
+            if (repoId.isBlank()) {
+                throw new IllegalArgumentException("repoId must not be blank");
+            }
             map.put("repoId", repoId);
         }
         for (int i = 0; i + 1 < keyValues.length; i += 2) {
@@ -91,6 +100,13 @@ public final class RpcGitStudioClient implements GitStudioClient {
             }
         }
         return map;
+    }
+
+    private static String requireRepoId(String repoId) {
+        if (repoId == null || repoId.isBlank()) {
+            throw new IllegalArgumentException("repoId is required");
+        }
+        return repoId;
     }
 
     private String call(String action, Map<String, Object> payload) {
@@ -428,10 +444,37 @@ public final class RpcGitStudioClient implements GitStudioClient {
     }
 
     @Override
+    public ValidationReport validateWorktree(String repoId, String worktreePath) {
+        return read("agent.validate", args(requireRepoId(repoId), "worktreePath", worktreePath), ValidationReport.class);
+    }
+
+    @Override
+    public MergePreviewResult mergePreview(String repoId, String worktreePath) {
+        return read("agent.mergePreview", args(requireRepoId(repoId), "worktreePath", worktreePath), MergePreviewResult.class);
+    }
+
+    @Override
+    public ActionResponse renewAgentLease(String repoId, String worktreePath) {
+        return act("agent.renewLease", args(requireRepoId(repoId), "worktreePath", worktreePath));
+    }
+
+    @Override
+    public ActionResponse approveAgentWorktree(String repoId, String worktreePath, String expectedSha) {
+        return act("agent.approve", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "expectedSha", blankToNull(expectedSha)));
+    }
+
+    @Override
     public ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, boolean cleanup,
                                                boolean force) {
-        return act("agent.promote", args(repoId, "worktreePath", worktreePath, "mode", mode,
-            "cleanup", cleanup, "force", force));
+        return promoteAgentWorktree(repoId, worktreePath, mode, null, cleanup, force);
+    }
+
+    @Override
+    public ActionResponse promoteAgentWorktree(String repoId, String worktreePath, String mode, String expectedSha,
+                                               boolean cleanup, boolean force) {
+        return act("agent.promote", args(requireRepoId(repoId), "worktreePath", worktreePath, "mode", mode,
+            "expectedSha", blankToNull(expectedSha), "cleanup", cleanup, "force", force));
     }
 
     @Override
@@ -483,6 +526,21 @@ public final class RpcGitStudioClient implements GitStudioClient {
     }
 
     @Override
+    public List<KnownHostEntry> listKnownHosts() {
+        return readList("ssh.knownHosts.list", args(null), KNOWN_HOST_LIST);
+    }
+
+    @Override
+    public ActionResponse addKnownHost(String host, String keyType, String keyBase64) {
+        return act("ssh.knownHosts.add", args(null, "host", host, "keyType", keyType, "keyBase64", keyBase64));
+    }
+
+    @Override
+    public ActionResponse removeKnownHost(String host) {
+        return act("ssh.knownHosts.remove", args(null, "host", host));
+    }
+
+    @Override
     public SemanticDiffResponse semanticDiff(String repoId, String path, boolean staged, String commitSha,
                                              String worktreePath) {
         return read("diff.semantic", args(repoId, "path", path, "staged", staged, "commitSha", blankToNull(commitSha),
@@ -493,6 +551,26 @@ public final class RpcGitStudioClient implements GitStudioClient {
     public PrLinkInfo prLink(String repoId, String branch, String baseBranch, String remote) {
         return read("pr.link", args(repoId, "branch", blankToNull(branch), "baseBranch", blankToNull(baseBranch),
             "remote", blankToNull(remote)), PrLinkInfo.class);
+    }
+
+    // ------------------------------------------------------------------ v0.5: visual Perspective previews
+
+    @Override
+    public VisualPreviewResponse listVisualPreviews(String repoId, String worktreePath, String resourcePath) {
+        return read("agent.listPreviews", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "resourcePath", blankToNull(resourcePath)), VisualPreviewResponse.class);
+    }
+
+    @Override
+    public VisualPreviewImageData getVisualPreviewImage(String repoId, String worktreePath, String captureId, String kind) {
+        return read("agent.previewImage", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "id", captureId, "kind", kind), VisualPreviewImageData.class);
+    }
+
+    @Override
+    public ActionResponse deleteVisualPreview(String repoId, String worktreePath, String captureId, String expectedHeadSha) {
+        return act("agent.deletePreview", args(requireRepoId(repoId), "worktreePath", worktreePath,
+            "id", blankToNull(captureId), "expectedHeadSha", blankToNull(expectedHeadSha)));
     }
 
     private static String blankToNull(String value) {

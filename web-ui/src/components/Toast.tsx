@@ -1,6 +1,6 @@
 import React from "react";
 import { ToastMessage } from "../types/git";
-import { IconAlert, IconCheck, IconClose, IconRefresh, IconSpark } from "./Icons";
+import { IconAlert, IconCheck, IconClose, IconRefresh, IconSync } from "./Icons";
 
 interface ToastStackProps {
   toasts: ToastMessage[];
@@ -34,7 +34,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({ toasts, onDismiss }) => 
             ) : toast.tone === "error" || toast.tone === "warning" ? (
               <IconAlert size={15} />
             ) : (
-              <IconSpark size={15} />
+              <IconSync size={15} />
             )}
           </span>
           <div className="igs-toast-content">
@@ -42,7 +42,7 @@ export const ToastStack: React.FC<ToastStackProps> = ({ toasts, onDismiss }) => 
             {toast.detail && <div className="igs-toast-detail">{toast.detail}</div>}
             {toast.rescanned && (
               <div style={{ marginTop: 5 }}>
-                <span className="igs-pill igs-pill-teal" style={{ height: 19, fontSize: 10.5 }}>
+                <span className="igs-pill" style={{ height: 19, fontSize: 10.5 }}>
                   <IconRefresh size={11} /> Gateway 8.3 Rescanned
                 </span>
               </div>

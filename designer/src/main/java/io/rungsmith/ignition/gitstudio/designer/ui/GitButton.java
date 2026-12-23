@@ -106,35 +106,29 @@ public class GitButton extends JButton {
             boolean pressed = enabled && getModel().isArmed() && getModel().isPressed();
 
             Color bg;
-            Color border;
             Color fg;
             switch (variant) {
                 case PRIMARY -> {
                     bg = p.accent();
-                    border = p.accent();
                     fg = p.dark() ? p.bg() : Color.WHITE;
                     if (hover) bg = Ui.blend(Color.WHITE, bg, 0.12f);
                     if (pressed) bg = Ui.blend(Color.BLACK, bg, 0.12f);
                 }
                 case DANGER -> {
                     bg = p.dangerBg();
-                    border = p.dangerBorder();
                     fg = p.danger();
                     if (hover) bg = Ui.blend(p.danger(), bg, 0.18f);
                 }
                 case GHOST -> {
                     bg = hover || pressed ? p.surfaceHover() : null;
-                    border = null;
                     fg = p.text();
                 }
                 case SEGMENT -> {
                     bg = active ? p.accentBg() : (hover ? p.surfaceHover() : p.surfaceElevated());
-                    border = active ? p.accent() : p.border();
-                    fg = active ? p.accent() : p.textMuted();
+                    fg = active ? p.pillColors("HEAD").foreground() : p.textMuted();
                 }
                 default -> {
-                    bg = hover ? p.surfaceHover() : p.surfaceElevated();
-                    border = p.border();
+                    bg = hover ? p.surfaceHover() : Ui.blend(p.textMuted(), p.surface(), 0.16f);
                     fg = p.text();
                     if (pressed) bg = Ui.blend(p.border(), bg, 0.5f);
                 }
@@ -144,7 +138,6 @@ public class GitButton extends JButton {
                 if (bg != null && variant != Variant.GHOST) bg = Ui.blend(bg, p.bg(), 0.55f);
                 if (variant == Variant.PRIMARY) {
                     bg = p.surfaceElevated();
-                    border = p.border();
                 }
             }
 
@@ -154,11 +147,6 @@ public class GitButton extends JButton {
             if (bg != null) {
                 g2.setColor(bg);
                 g2.fill(shape);
-            }
-            if (border != null) {
-                g2.setColor(border);
-                g2.setStroke(new java.awt.BasicStroke(1f));
-                g2.draw(shape);
             }
             if (isFocusOwner() && isFocusPainted()) {
                 g2.setColor(Ui.withAlpha(p.accent(), 160));

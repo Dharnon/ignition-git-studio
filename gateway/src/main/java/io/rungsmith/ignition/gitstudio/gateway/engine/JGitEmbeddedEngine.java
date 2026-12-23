@@ -290,6 +290,16 @@ public final class JGitEmbeddedEngine implements GitEngine {
         }
     }
 
+    @Override
+    public void resetHard(Path p, String sha) throws Exception {
+        try (var git = open(p)) {
+            String target = resolve(git.getRepository(), sha).name();
+            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(target).call();
+            git.getRepository().writeMergeHeads(null);
+            git.getRepository().writeMergeCommitMsg(null);
+        }
+    }
+
     public void stage(Path p, List<String> paths) throws Exception {
         if (paths.isEmpty()) return;
         try (var g = open(p)) {

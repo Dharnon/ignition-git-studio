@@ -66,47 +66,41 @@ public final class GitThemePalette {
 
     private static final GitThemePalette DARK_PALETTE = new GitThemePalette(
         true,
-        new Color(0x181A1F), // bg
-        new Color(0x1E2127), // surface
-        new Color(0x272B33), // surfaceElevated
-        new Color(0x313641), // surfaceHover
-        new Color(0x224870), // selectionBg
+        new Color(0x21272A), // bg
+        new Color(0x21272A), // surface
+        new Color(0x2B3135), // surfaceElevated
+        new Color(0x3D474D), // surfaceHover
+        new Color(0x254967), // selectionBg
         new Color(0xFFFFFF), // selectionFg
-        new Color(0xE6EDF3), // text
-        new Color(0x8B949E), // textMuted
-        new Color(0x383E4A), // border
-        new Color(0x2C313A), // borderSubtle
-        new Color(0x58A6FF), // accent
-        new Color(0x1A3656), // accentBg
-        new Color(0x3FB950), // success
-        new Color(0xE3B341), // warning
-        new Color(0x332810), // warningBg
-        new Color(0x8C6B1F), // warningBorder
-        new Color(0xF85149), // danger
-        new Color(0x3D1C20), // dangerBg
-        new Color(0x8E2E34), // dangerBorder
+        new Color(0xE9ECEE), // text
+        new Color(0xA7B0B5), // textMuted
+        new Color(0x41494D), // border
+        new Color(0x323A3E), // borderSubtle
+        new Color(0x308CDA), // accent
+        new Color(0x233F56), // accentBg
+        new Color(0x72CA96), // success
+        new Color(0xE9BD71), // warning
+        new Color(0x41392D), // warningBg
+        new Color(0x796442), // warningBorder
+        new Color(0xFF8986), // danger
+        new Color(0x462E32), // dangerBg
+        new Color(0x784349), // dangerBorder
         new Color[] {
-            new Color(0x58A6FF), // sky blue
-            new Color(0x3FB950), // emerald
-            new Color(0xC696FF), // lavender
-            new Color(0xFFA657), // orange
-            new Color(0xFF7B72), // coral
-            new Color(0x39C5CF), // cyan
-            new Color(0xF778BA), // pink
-            new Color(0xE3B341)  // gold
+            new Color(0x79B9EF), new Color(0xADC1CF), new Color(0x94B2D7), new Color(0xC5CED3),
+            new Color(0x7197B0), new Color(0xAACFE6), new Color(0xA1B3C4), new Color(0x80969D)
         },
-        new PillColors(new Color(0x183E6B), new Color(0x58A6FF), new Color(0xE6F4FF)), // HEAD
-        new PillColors(new Color(0x163826), new Color(0x3FB950), new Color(0xB4F6C8)), // LOCAL_BRANCH
-        new PillColors(new Color(0x2D1F4B), new Color(0xA371F7), new Color(0xE2CCFF)), // REMOTE_BRANCH
-        new PillColors(new Color(0x3B2C10), new Color(0xD29922), new Color(0xFCE09B)), // TAG
-        new PillColors(new Color(0x0E3A40), new Color(0x2DD4BF), new Color(0xA5F8EC)), // WORKTREE
+        new PillColors(new Color(0x233F56), new Color(0x308CDA), new Color(0xA2D3FF)), // HEAD
+        new PillColors(new Color(0x30414D), new Color(0x456479), new Color(0xC6E2F8)), // LOCAL_BRANCH
+        new PillColors(new Color(0x363D43), new Color(0x495158), new Color(0xD4DCE1)), // REMOTE_BRANCH
+        new PillColors(new Color(0x343D40), new Color(0x495158), new Color(0xD2DDE2)), // TAG
+        new PillColors(new Color(0x31404A), new Color(0x456479), new Color(0xC6E2F8)), // WORKTREE
         new Color(0x1B3325), // diffAddLineBg
         new Color(0x2B6340), // diffAddInlineBg
         new Color(0x3C2024), // diffDelLineBg
         new Color(0x733039), // diffDelInlineBg
         new Color(0x342B18), // diffModLineBg
-        new Color(0x23262E), // diffPadLineBg
-        new Color(0x1B1E24), // editorGutterBg
+        new Color(0x282E31), // diffPadLineBg
+        new Color(0x242A2D), // editorGutterBg
         new Color(0x6E7681)  // editorGutterFg
     );
 

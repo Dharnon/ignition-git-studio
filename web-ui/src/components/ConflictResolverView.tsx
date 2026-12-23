@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { gitApi } from "../api/gitApi";
 import { ConflictFile, ConflictListResponse, ConflictStrategy } from "../types/git";
 import { IconAlert, IconArrowLeft, IconCheck, IconClose, IconGitMerge, IconRefresh } from "./Icons";
-import { ActionRunner, ConfirmRequest, fileDir, fileName } from "./shared";
+import { ActionRunner, ConfirmRequest, displayLabel, fileName } from "./shared";
 
 interface ConflictResolverViewProps {
   repoId: string;
@@ -30,6 +30,21 @@ function countMarkerBlocks(text: string): number {
   return (text.match(/^<{7}(\s|$)/gm) || []).length;
 }
 
+function jsonError(text: string): string | null {
+  try {
+    JSON.parse(text);
+    return null;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "Invalid JSON";
+    if (/line \d+/i.test(reason)) return reason;
+    const position = reason.match(/position (\d+)/i)?.[1];
+    const marker = text.search(MARKER_RE);
+    const offset = position ? Number(position) : marker >= 0 ? marker : text.length;
+    const line = text.slice(0, offset).split(/\r\n?|\n/).length;
+    return 'Line ' + line + ': ' + reason;
+  }
+}
+
 const STRATEGY_LABEL: Record<ConflictStrategy, string> = {
   OURS: "kept ours",
   THEIRS: "took theirs",
@@ -51,7 +66,7 @@ const CodePane: React.FC<{
       <header className="igs-cf-pane-head">
         <span className={`igs-cf-side-dot is-${tone}`} />
         <span className="igs-cf-pane-title">{title}</span>
-        <span className="igs-cf-pane-sub igs-mono igs-truncate">{subtitle}</span>
+        <span className="igs-cf-pane-sub igs-truncate">{subtitle}</span>
       </header>
       {content === null ? (
         <div className="igs-empty-pane" style={{ padding: 18 }}>
@@ -125,7 +140,12 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
   // Valid selection, defaulting to the first unresolved file.
   const current = rows.find((r) => r.file.path === selected) || rows.find((r) => !r.done) || rows[0] || null;
   const file = current?.file || null;
-  const draft = file ? drafts[file.path] ?? file.mergedContent ?? file.oursContent ?? "" : "";
+  const resolvedSide = current?.done?.strategy;
+  const draft = resolvedSide === "OURS" ? file?.oursContent ?? ""
+    : resolvedSide === "THEIRS" ? file?.theirsContent ?? ""
+    : file ? drafts[file.path] ?? file.mergedContent ?? file.oursContent ?? "" : "";
+  const isJson = !!file && !current?.done && /\.json$/i.test(file.path);
+  const validationError = useMemo(() => isJson ? jsonError(draft) : null, [isJson, draft]);
   const markersLeft = file ? countMarkerBlocks(draft) : 0;
   const remaining = pending.length;
 
@@ -146,13 +166,13 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
   };
 
   const saveManual = () => {
-    if (!file) return;
+    if (!file || validationError) return;
     if (MARKER_RE.test(draft)) {
       onConfirm({
         title: "Conflict markers still present",
         message: (
           <>
-            The resolution for <span className="igs-mono">{fileName(file.path)}</span> still contains{" "}
+            The resolution for <span>{fileName(file.path)}</span> still contains{" "}
             <span className="igs-mono">&lt;&lt;&lt;&lt;&lt;&lt;&lt;</span> / <span className="igs-mono">&gt;&gt;&gt;&gt;&gt;&gt;&gt;</span>{" "}
             markers. Ignition will fail to load a resource with markers in it. Save anyway?
           </>
@@ -183,7 +203,7 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
       title: "Abort Merge",
       message: (
         <>
-          Abort the merge and restore <span className="igs-mono">{currentBranch || "HEAD"}</span> to its state before the merge
+          Abort the merge and restore <span>{currentBranch || "HEAD"}</span> to its state before the merge
           started? Every resolution made so far is discarded and the live Gateway is rescanned.
         </>
       ),
@@ -219,7 +239,7 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
         </span>
         <span>No merge in progress — nothing to resolve.</span>
         <button type="button" className="igs-btn igs-btn-sm" onClick={onBack}>
-          <IconArrowLeft size={12} /> Commit Tree
+          <IconArrowLeft size={12} /> Commit tree
         </button>
       </div>
     );
@@ -230,12 +250,12 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
       <header className="igs-view-head">
         <div className="igs-view-head-row">
           <button type="button" className="igs-btn igs-btn-ghost igs-btn-sm" onClick={onBack} title="Back to commit tree (Alt+1)">
-            <IconArrowLeft size={13} /> Commit Tree
+            <IconArrowLeft size={13} /> Commit tree
           </button>
           <span className={`igs-cf-icon ${remaining > 0 ? "is-open" : "is-done"}`}>
             {remaining > 0 ? <IconAlert size={15} /> : <IconCheck size={15} />}
           </span>
-          <h2 className="igs-view-title igs-truncate">Resolve Merge Conflicts</h2>
+          <h2 className="igs-view-title igs-truncate">Resolve merge conflicts</h2>
           {remaining > 0 ? (
             <span className="igs-pill igs-pill-danger" style={{ height: 21 }}>
               {remaining} conflict{remaining === 1 ? "" : "s"} remaining
@@ -270,7 +290,7 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
             onClick={doComplete}
             title={remaining > 0 ? "Resolve every conflicting file first" : "Create the merge commit and rescan the Gateway"}
           >
-            <IconGitMerge size={13} /> Complete Merge
+            <IconGitMerge size={13} /> Complete merge
           </button>
         </div>
       </header>
@@ -292,14 +312,14 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
                 title={f.path}
               >
                 <span className={`igs-cf-status ${done ? "is-done" : "is-open"}`} aria-label={done ? "Resolved" : "Conflicting"}>
-                  {done ? <IconCheck size={11} /> : "!"}
+                  {done ? <IconCheck size={11} /> : <IconAlert size={13} />}
                 </span>
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span className="igs-truncate igs-res-name">{f.resourceDisplayName || fileName(f.path)}</span>
-                  <span className="igs-mono igs-truncate igs-res-path">{fileDir(f.path) ? `${fileDir(f.path)}/` : ""}{fileName(f.path)}</span>
+                  <span className="igs-truncate igs-res-path">{fileName(f.path)}</span>
                 </span>
                 <span className="igs-cf-item-meta">
-                  <span className="igs-cf-cat">{f.resourceCategory || "File"}</span>
+                  <span className="igs-cf-cat">{displayLabel(f.resourceCategory || "File")}</span>
                   {done ? (
                     <span className="igs-cf-blocks is-done">{STRATEGY_LABEL[done.strategy]}</span>
                   ) : (
@@ -323,7 +343,7 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
             <>
               <div className="igs-diff-header">
                 <div className="igs-diff-title">
-                  <span className="igs-cf-cat">{file.resourceCategory || "File"}</span>
+                  <span className="igs-cf-cat">{displayLabel(file.resourceCategory || "File")}</span>
                   <span className="igs-diff-path igs-mono" title={file.path}>
                     {file.path}
                   </span>
@@ -341,19 +361,28 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
 
               <div className="igs-cf-sides">
                 <CodePane
-                  title="Ours (Current)"
+                  title="Ours"
                   subtitle={currentBranch || "HEAD"}
                   tone="ours"
                   content={file.oursContent}
                   other={file.theirsContent}
                 />
-                <CodePane title="Theirs (Incoming)" subtitle="merge source" tone="theirs" content={file.theirsContent} other={file.oursContent} />
+                <CodePane title="Theirs" subtitle="merge source" tone="theirs" content={file.theirsContent} other={file.oursContent} />
               </div>
 
               <div className="igs-cf-resolution">
                 <div className="igs-cf-resolution-head">
                   <span className="igs-cf-pane-title">Resolution</span>
-                  {markersLeft > 0 ? (
+                  {isJson ? (
+                    <span
+                      className={'igs-pill ' + (validationError ? 'igs-pill-danger' : 'igs-pill-success')}
+                      role="status"
+                      title={validationError || "JSON syntax is valid"}
+                    >
+                      {validationError ? <IconAlert size={13} /> : <IconCheck size={13} />}
+                      {validationError ? "Invalid JSON" : "Valid JSON"}
+                    </span>
+                  ) : markersLeft > 0 ? (
                     <span className="igs-pill igs-pill-warning" style={{ height: 19 }}>
                       <IconAlert size={11} /> {markersLeft} marker block{markersLeft === 1 ? "" : "s"} left
                     </span>
@@ -362,7 +391,7 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
                       <IconCheck size={11} /> no markers
                     </span>
                   )}
-                  {drafts[file.path] !== undefined && (
+                  {!current?.done && drafts[file.path] !== undefined && (
                     <button
                       type="button"
                       className="igs-btn igs-btn-ghost igs-btn-xs"
@@ -379,17 +408,24 @@ export const ConflictResolverView: React.FC<ConflictResolverViewProps> = ({
                   )}
                   <span className="igs-flex-spacer" />
                   <button type="button" className="igs-btn igs-btn-sm igs-cf-btn-ours" disabled={busy || !!current?.done} onClick={() => resolve("OURS")}>
-                    Accept Ours
+                    Accept ours
                   </button>
                   <button type="button" className="igs-btn igs-btn-sm igs-cf-btn-theirs" disabled={busy || !!current?.done} onClick={() => resolve("THEIRS")}>
-                    Accept Theirs
+                    Accept theirs
                   </button>
-                  <button type="button" className="igs-btn igs-btn-primary igs-btn-sm" disabled={busy || !!current?.done} onClick={saveManual}>
-                    <IconCheck size={12} /> Save Manual
+                  <button type="button" className="igs-btn igs-btn-primary igs-btn-sm" disabled={busy || !!current?.done || !!validationError} title={validationError || undefined} onClick={saveManual}>
+                    <IconCheck size={12} /> Save manual
                   </button>
                 </div>
+                {validationError && (
+                  <div className="igs-cf-val-error" role="alert">
+                    <IconAlert size={12} />
+                    <span>{validationError}</span>
+                  </div>
+                )}
                 <textarea
                   className="igs-textarea igs-mono igs-cf-editor"
+                  aria-invalid={!!validationError}
                   spellCheck={false}
                   value={draft}
                   readOnly={!!current?.done}

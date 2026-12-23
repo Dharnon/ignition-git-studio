@@ -83,6 +83,10 @@ public final class Fmt {
         return parts == null ? "" : String.join(separator, parts);
     }
 
+    static String sentenceCase(String text) {
+        return text == null || text.isEmpty() ? "" : text.substring(0, 1) + text.substring(1).toLowerCase(Locale.ROOT);
+    }
+
     public static String statusLetter(String status) {
         if (status == null) return "?";
         return switch (status) {

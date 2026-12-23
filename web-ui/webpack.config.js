@@ -1,4 +1,5 @@
 const path = require("path");
+const { DefinePlugin } = require("webpack");
 
 module.exports = {
   entry: "./src/index.ts",
@@ -11,6 +12,8 @@ module.exports = {
     globalObject: "this",
     clean: true,
   },
+  // Eliminate the standalone API hook from the Gateway bundle.
+  plugins: [new DefinePlugin({ "window.__IGS_MOCK_API__": "undefined" })],
   externals: {
     react: "react",
     "react-dom": "react-dom",

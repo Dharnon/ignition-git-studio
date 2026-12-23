@@ -2,13 +2,21 @@ package io.rungsmith.ignition.gitstudio.designer.ui;
 
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ActionResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeMeta;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.MergePreviewResult;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.RemoteInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationIssue;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ValidationReport;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewCapture;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewImageData;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.VisualPreviewResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeInfo;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.WorktreeResourceInfo;
 import io.rungsmith.ignition.gitstudio.designer.client.AsyncRunner;
 import io.rungsmith.ignition.gitstudio.designer.client.GitStudioException;
 
+import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
@@ -31,7 +39,13 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 /**
  * Agent Worktree Review: who is working on what, the Ignition resources they changed compared with the live
@@ -53,11 +67,15 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
     private final JPanel badgeRow = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
     private final JPanel metaRow = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
     private final Banner conflictBanner = new Banner(Banner.Kind.WARNING);
+    private final Banner feedbackBanner = new Banner(Banner.Kind.INFO);
     private final JPanel header = Ui.panel(new BorderLayout(0, 8), Ui.Surface.ELEVATED);
     private final JPanel actionBar = Ui.panel(new WrapRowLayout(10, 6), Ui.Surface.BG);
     private final JPanel noteBar = Ui.panel(new BorderLayout(8, 0), Ui.Surface.BG);
 
     private final GitButton applyButton;
+    private final GitButton validateButton;
+    private final GitButton mergePreviewButton;
+    private final GitButton approveButton;
     private final GitButton importButton;
     private final GitButton switchButton;
     private final GitButton pushPrButton;
@@ -78,14 +96,26 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     private AgentWorktreeInfo info;
     private int diffGeneration;
+    private String lastPreviewWorktreePath;
+    private final Map<String, BufferedImage> previewImageCache = new LinkedHashMap<>();
+
+    private static final String LEGACY_MODE_DISABLED_TIP =
+        "Disabled by default in v0.4.1 \u2014 approve commit and merge instead";
 
     public AgentWorktreeReviewPanel(WorkspaceHost host, Callbacks callbacks) {
+        this(host, callbacks, false);
+    }
+
+    AgentWorktreeReviewPanel(WorkspaceHost host, Callbacks callbacks, boolean popOut) {
         super(new BorderLayout());
         this.host = host;
         this.callbacks = callbacks;
 
-        backButton = Ui.button("\u2190 Commit Tree", GitButton.Variant.GHOST, e -> callbacks.close());
+        backButton = Ui.button(popOut ? "Close" : "Commit tree", GitButton.Variant.GHOST, e -> callbacks.close());
         applyButton = Ui.button("Apply & Merge to Live", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> applyAndMerge());
+        validateButton = Ui.button("Validate", GitButton.Variant.DEFAULT, e -> validateWorktree());
+        mergePreviewButton = Ui.button("Merge Preview", GitButton.Variant.DEFAULT, e -> previewMerge());
+        approveButton = Ui.button("Approve Commit", GitButton.Variant.DEFAULT, e -> approveCommit());
         importButton = Ui.button("Import Resources", c -> GitIcons.pull(13, c), GitButton.Variant.DEFAULT, e -> importResources());
         switchButton = Ui.button("Switch Designer to Branch", c -> GitIcons.branch(13, c), GitButton.Variant.DEFAULT, e -> switchDesigner());
         pushPrButton = Ui.button("Push & PR", c -> GitIcons.push(13, c), GitButton.Variant.DEFAULT, e -> pushAndPr());
@@ -93,10 +123,16 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         removeButton = Ui.button("Remove", c -> GitIcons.trash(13, c), GitButton.Variant.DANGER, e -> remove());
         saveNoteButton = Ui.button("Save Note", GitButton.Variant.GHOST, e -> saveNote());
         commitButton = Ui.button("Commit", c -> GitIcons.commit(13, c), GitButton.Variant.DEFAULT, e -> commit(false));
-        commitReadyButton = Ui.button("Commit & Mark Ready", c -> GitIcons.commit(13, c), GitButton.Variant.PRIMARY, e -> commit(true));
+        commitReadyButton = Ui.button("Commit & Mark Ready", c -> GitIcons.commit(13, c), GitButton.Variant.DEFAULT, e -> commit(true));
+        backButton.setName("closeReviewButton");
         applyButton.setName("applyMergeButton");
+        validateButton.setName("validateWorktreeButton");
+        mergePreviewButton.setName("mergePreviewButton");
+        approveButton.setName("approveCommitButton");
         importButton.setName("importResourcesButton");
+        importButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
         switchButton.setName("switchDesignerButton");
+        switchButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
         pushPrButton.setName("pushPrButton");
         pushPrButton.setToolTipText("Push this worktree's branch to the remote and open a pull-request compare link");
         lockButton.setName("lockButton");
@@ -112,6 +148,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         JPanel metaStack = Ui.panel(new BorderLayout(0, 4), Ui.Surface.NONE);
         metaStack.add(metaRow, BorderLayout.NORTH);
         conflictBanner.setVisible(false);
+        feedbackBanner.setVisible(false);
+        feedbackBanner.setName("reviewFeedbackBanner");
         JPanel headerStack = Ui.panel(new BorderLayout(0, 6), Ui.Surface.NONE);
         headerStack.add(titleRow, BorderLayout.NORTH);
         headerStack.add(metaStack, BorderLayout.CENTER);
@@ -120,6 +158,9 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         // action bar
         JPanel primary = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
         primary.add(applyButton);
+        primary.add(approveButton);
+        primary.add(validateButton);
+        primary.add(mergePreviewButton);
         primary.add(importButton);
         primary.add(switchButton);
         primary.add(pushPrButton);
@@ -140,7 +181,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         JPanel top = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
         JPanel topStack = Ui.panel(new BoxLayout(new JPanel(), BoxLayout.Y_AXIS), Ui.Surface.NONE);
         topStack.setLayout(new BoxLayout(topStack, BoxLayout.Y_AXIS));
-        for (JComponent c : new JComponent[] {header, conflictBanner, actionBar, noteBar}) {
+        for (JComponent c : new JComponent[] {header, conflictBanner, feedbackBanner, actionBar, noteBar}) {
             c.setAlignmentX(Component.LEFT_ALIGNMENT);
             topStack.add(c);
         }
@@ -153,8 +194,8 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         resourceTable.setName("agentResourceTable");
         resourceTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         resourceTable.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
-        String[] titles = {"Ignition Resource", "Category", "Vs Live"};
-        int[] widths = {170, 140, 140};
+        String[] titles = {"Ignition resource", "Category", "Vs live"};
+        int[] widths = {210, 135, 105};
         ResourceRenderer renderer = new ResourceRenderer();
         for (int i = 0; i < titles.length; i++) {
             TableColumn col = new TableColumn(i, widths[i]);
@@ -168,7 +209,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
             }
         });
         JPanel resLeft = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
-        resLeft.add(Ui.bold(Ui.label("Changed Resources")));
+        resLeft.add(Ui.bold(Ui.label("Changed resources")));
         resLeft.add(resourceCount);
         resourceHeader.add(resLeft, BorderLayout.WEST);
         JScrollPane resScroll = Ui.scroll(resourceTable);
@@ -178,8 +219,11 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         resPanel.add(resScroll, BorderLayout.CENTER);
         resPanel.setMinimumSize(new Dimension(320, 140));
         diffViewer.setMinimumSize(new Dimension(300, 140));
-        split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, resPanel, diffViewer, 0.38);
+        split = new ProportionalSplitPane(JSplitPane.HORIZONTAL_SPLIT, resPanel, diffViewer, 0.34);
         add(split, BorderLayout.CENTER);
+
+        diffViewer.visualPanel().setOnRefresh(this::refreshVisualPreviews);
+        diffViewer.visualPanel().setOnCaptureSelected(this::loadPreviewImagesForCapture);
 
         showNothing();
         applyTheme();
@@ -187,10 +231,17 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     // ------------------------------------------------------------------ data
 
-    /** Displays {@code newInfo} and loads the live diff of its first changed resource. */
+    /** Refreshes the live diff, keeping the selected resource within the same checkout. */
     public void show(AgentWorktreeInfo newInfo) {
         String previousPath = worktreePath();
+        WorktreeResourceInfo previous = selectedResource();
+        diffGeneration++; // Also invalidate pending requests when the new table is empty.
         this.info = newInfo;
+        String currentPath = worktreePath();
+        if (currentPath == null || !currentPath.equals(lastPreviewWorktreePath)) {
+            previewImageCache.clear();
+            lastPreviewWorktreePath = currentPath;
+        }
         if (newInfo == null) {
             showNothing();
             return;
@@ -202,29 +253,66 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         badgeRow.removeAll();
         badgeRow.add(AgentUi.agentBadge(agent));
         badgeRow.add(AgentUi.statusBadge(status));
+        AgentWorktreeMeta meta = newInfo.meta();
+        String approvedSha = meta == null ? null : meta.approvedSha();
+        String headSha = wt == null ? null : wt.headSha();
+        if (approvedSha != null && !approvedSha.isBlank() && headSha != null && approvedSha.equals(headSha)) {
+            Pill approvedPill = Pill.success("Approved @ " + shortSha(approvedSha), null);
+            approvedPill.setName("approvalStatusPill");
+            if (meta.approvedBy() != null && !meta.approvedBy().isBlank()) {
+                approvedPill.setToolTipText("Approved by " + meta.approvedBy());
+            }
+            badgeRow.add(approvedPill);
+        } else if (approvedSha != null && !approvedSha.isBlank()) {
+            Pill stalePill = Pill.warning("Approval stale", null);
+            stalePill.setName("approvalStatusPill");
+            stalePill.setToolTipText("Approved @ " + shortSha(approvedSha) + ", HEAD is " + shortSha(headSha)
+                + " \u2014 re-approve before merging");
+            badgeRow.add(stalePill);
+        } else {
+            Pill pendingPill = Pill.neutral("Pending approval", null);
+            pendingPill.setName("approvalStatusPill");
+            badgeRow.add(pendingPill);
+        }
         titleLabel.setText(AgentUi.task(newInfo));
 
         metaRow.removeAll();
         String branch = wt == null || wt.branch() == null ? "(detached)" : wt.branch();
         metaRow.add(Pill.ofType("LOCAL_BRANCH", branch, GitIcons.branch(11, GitThemePalette.current().pillColors("LOCAL_BRANCH").foreground())));
-        String base = newInfo.meta() == null || newInfo.meta().baseBranch() == null ? "main" : newInfo.meta().baseBranch();
+        String base = meta == null || meta.baseBranch() == null ? "main" : meta.baseBranch();
         metaRow.add(Pill.neutral(newInfo.aheadOfBase() + " ahead of " + base, null));
+        if (meta != null && meta.ownerPrincipal() != null && !meta.ownerPrincipal().isBlank()) {
+            metaRow.add(Ui.muted("owner " + meta.ownerPrincipal()));
+        }
+        if (meta != null && meta.approvedBy() != null && !meta.approvedBy().isBlank()
+                && approvedSha != null && approvedSha.equals(headSha)) {
+            metaRow.add(Ui.muted("approved by " + meta.approvedBy()));
+        }
+        if (meta != null && meta.leaseExpiresEpochSeconds() != null && meta.leaseExpiresEpochSeconds() > 0) {
+            long now = System.currentTimeMillis() / 1000L;
+            if (meta.leaseExpiresEpochSeconds() <= now) {
+                metaRow.add(Pill.warning("Lease expired", null));
+            } else {
+                metaRow.add(Ui.muted("lease expires " + Fmt.relativeTime(meta.leaseExpiresEpochSeconds())));
+            }
+        }
         if (wt != null && wt.dirtyCount() > 0) {
             metaRow.add(Pill.warning(Fmt.plural(wt.dirtyCount(), "uncommitted change"), null));
         }
         if (wt != null && wt.locked()) {
             metaRow.add(Pill.warning("locked", GitIcons.lock(11, GitThemePalette.current().warning())));
         }
-        if (newInfo.meta() != null && newInfo.meta().updatedEpochSeconds() > 0) {
-            metaRow.add(Ui.muted("updated " + Fmt.relativeTime(newInfo.meta().updatedEpochSeconds())));
+        if (meta != null && meta.updatedEpochSeconds() > 0) {
+            metaRow.add(Ui.muted("updated " + Fmt.relativeTime(meta.updatedEpochSeconds())));
         }
         metaRow.add(pathLabel);
         Ui.applyChildren(metaRow);   // freshly added muted labels take the active palette
         pathLabel.setText(wt == null || wt.path() == null ? "" : wt.path());
-        String note = newInfo.meta() == null ? null : newInfo.meta().note();
+        String note = meta == null ? null : meta.note();
         if (newInfo.worktree() == null || newInfo.worktree().path() == null || !newInfo.worktree().path().equals(previousPath)) {
             // a live refresh of the same worktree must not clobber what the user is typing
             noteField.setText(note == null ? "" : note);
+            feedbackBanner.setVisible(false);
         }
 
         conflictBanner.setVisible(newInfo.hasConflictsWithLive());
@@ -239,21 +327,42 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         repaint();
 
         int first = resourceModel.firstNonSame();
+        if (previous != null && previousPath != null && previousPath.equals(worktreePath())) {
+            for (int i = 0; i < resources.size(); i++) {
+                WorktreeResourceInfo candidate = resources.get(i);
+                if (previous.key() != null ? previous.key().equals(candidate.key())
+                        : previous.relativePath() != null && previous.relativePath().equals(candidate.relativePath())) {
+                    first = i;
+                    break;
+                }
+            }
+        }
         if (first >= 0) {
-            resourceTable.getSelectionModel().setSelectionInterval(first, first);
-            diffSelectedResource();
+            // The selection listener requests exactly one fresh diff.
+            resourceTable.setRowSelectionInterval(first, first);
+            Ui.scrollToVisible(resourceTable, resourceTable.getCellRect(first, 0, true));
         } else {
             diffViewer.showMessage("empty", "No resource changes", "This worktree does not change any Ignition resource "
                 + "compared with the live files.", Ui.Tone.MUTED);
         }
     }
 
+    void showCleanedUp() {
+        show(null);
+        titleLabel.setText("Merged and cleaned up");
+        diffViewer.showMessage("empty", "Worktree removed", "This checkout is no longer available.", Ui.Tone.MUTED);
+        revalidate();
+        repaint();
+    }
+
     private void showNothing() {
         info = null;
+        noteField.setText("");
         badgeRow.removeAll();
         titleLabel.setText("Select an agent worktree");
         metaRow.removeAll();
         conflictBanner.setVisible(false);
+        feedbackBanner.setVisible(false);
         resourceModel.setRows(List.of());
         resourceCount.setText("0");
         diffViewer.showEmpty();
@@ -268,19 +377,49 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return info == null || info.worktree() == null ? null : info.worktree().path();
     }
 
-    private void updateButtons() {
-        boolean has = info != null && worktreePath() != null;
+    private boolean canPromote() {
         String status = AgentUi.status(info);
-        boolean open = has && !"MERGED".equals(status) && !"ABANDONED".equals(status);
-        applyButton.setEnabled(open);
-        importButton.setEnabled(open && resourceModel.getRowCount() > 0);
-        switchButton.setEnabled(open && info.worktree().branch() != null);
+        return worktreePath() != null && !"MERGED".equals(status) && !"ABANDONED".equals(status);
+    }
+
+    private boolean isApprovedAtHead() {
+        if (info == null || info.meta() == null || info.worktree() == null) {
+            return false;
+        }
+        String approved = info.meta().approvedSha();
+        String head = info.worktree().headSha();
+        return approved != null && !approved.isBlank() && head != null && approved.equals(head);
+    }
+
+    private static String shortSha(String sha) {
+        if (sha == null || sha.isBlank()) {
+            return "";
+        }
+        return sha.length() <= 7 ? sha : sha.substring(0, 7);
+    }
+
+    private void updateButtons() {
+        boolean has = worktreePath() != null;
+        boolean open = canPromote();
+        boolean approved = isApprovedAtHead();
+        applyButton.setEnabled(open && approved && !info.worktree().detached());
+        applyButton.setToolTipText(approved
+            ? "Merge approved commit " + shortSha(info.meta().approvedSha()) + " into the live branch"
+            : "Approve the current HEAD commit before merging to live");
+        validateButton.setEnabled(open);
+        mergePreviewButton.setEnabled(open);
+        approveButton.setEnabled(open && info.worktree().headSha() != null && !info.worktree().headSha().isBlank() && !approved);
+        importButton.setEnabled(false);
+        importButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
+        switchButton.setEnabled(false);
+        switchButton.setToolTipText(LEGACY_MODE_DISABLED_TIP);
         pushPrButton.setEnabled(has && info.worktree().branch() != null);
         boolean locked = has && info.worktree().locked();
         lockButton.setEnabled(has && !info.worktree().main());
         lockButton.setText(locked ? "Unlock" : "Lock");
         lockButton.tinted(c -> locked ? GitIcons.unlock(13, c) : GitIcons.lock(13, c));
         removeButton.setEnabled(has && !info.worktree().main());
+        noteField.setEnabled(has);
         saveNoteButton.setEnabled(has);
         commitButton.setEnabled(has);
         commitReadyButton.setEnabled(open);
@@ -297,16 +436,174 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         }
         final String repo = host.repoId();
         final int gen = ++diffGeneration;
+        final String previewResourcePath = normalizePerspectiveResourcePath(res.relativePath());
         diffViewer.showLoading(res.displayName());
         AsyncRunner.run(() -> host.client().diff(repo, res.relativePath(), false, null, path), d -> {
             if (gen == diffGeneration) {
                 diffViewer.showDiff(d);
+                if (previewResourcePath != null) {
+                    fetchVisualPreviews(repo, path, previewResourcePath, gen, false);
+                }
             }
         }, err -> {
             if (gen == diffGeneration) {
                 diffViewer.showError(res.displayName(), err.getMessage());
             }
         });
+    }
+
+    /** Clears cached PNGs and re-fetches visual previews for the selected Perspective view. */
+    public void refreshVisualPreviews() {
+        WorktreeResourceInfo res = selectedResource();
+        String wtPath = worktreePath();
+        if (res == null || wtPath == null) {
+            return;
+        }
+        String previewResourcePath = normalizePerspectiveResourcePath(res.relativePath());
+        if (previewResourcePath == null) {
+            return;
+        }
+        previewImageCache.clear();
+        diffViewer.visualPanel().clearImages();
+        fetchVisualPreviews(host.repoId(), wtPath, previewResourcePath, diffGeneration, true);
+    }
+
+    private void fetchVisualPreviews(String repo, String wtPath, String previewResourcePath, int gen, boolean keepMode) {
+        AsyncRunner.run(() -> {
+            try {
+                VisualPreviewResponse resp = host.client().listVisualPreviews(repo, wtPath, previewResourcePath);
+                return resp == null || resp.captures() == null ? List.<VisualPreviewCapture>of() : resp.captures();
+            } catch (RuntimeException ex) {
+                return List.<VisualPreviewCapture>of();
+            }
+        }, captures -> {
+            if (gen != diffGeneration) {
+                return;
+            }
+            if (keepMode) {
+                diffViewer.visualPanel().setCaptures(captures);
+            } else {
+                diffViewer.setVisualPreviews(captures);
+            }
+            VisualPreviewCapture active = diffViewer.visualPanel().getActiveCapture();
+            if (active != null) {
+                loadPreviewImagesForCapture(active, gen);
+            }
+        }, err -> {
+            if (gen == diffGeneration) {
+                if (keepMode) {
+                    diffViewer.visualPanel().setCaptures(List.of());
+                } else {
+                    diffViewer.setVisualPreviews(List.of());
+                }
+            }
+        });
+    }
+
+    private void loadPreviewImagesForCapture(VisualPreviewCapture capture) {
+        loadPreviewImagesForCapture(capture, diffGeneration);
+    }
+
+    private void loadPreviewImagesForCapture(VisualPreviewCapture capture, int gen) {
+        String wtPath = worktreePath();
+        if (capture == null || wtPath == null || capture.id() == null || capture.id().isBlank()) {
+            return;
+        }
+        final String repo = host.repoId();
+        final String captureId = capture.id();
+        final String headSha = capture.headSha() == null ? "" : capture.headSha();
+        final String keyBefore = cacheKey(captureId, headSha, "before");
+        final String keyAfter = cacheKey(captureId, headSha, "after");
+        final String keyDiff = cacheKey(captureId, headSha, "diff");
+
+        boolean allCached = (!capture.hasBeforePng() || previewImageCache.containsKey(keyBefore))
+            && (!capture.hasAfterPng() || previewImageCache.containsKey(keyAfter))
+            && (!capture.hasDiffPng() || previewImageCache.containsKey(keyDiff));
+        if (allCached) {
+            diffViewer.setVisualPreviewImages(
+                captureId,
+                capture.hasBeforePng() ? previewImageCache.get(keyBefore) : null,
+                capture.hasAfterPng() ? previewImageCache.get(keyAfter) : null,
+                capture.hasDiffPng() ? previewImageCache.get(keyDiff) : null);
+            return;
+        }
+
+        AsyncRunner.run(() -> new BufferedImage[] {
+            capture.hasBeforePng() ? fetchImage(repo, wtPath, captureId, "before", keyBefore) : null,
+            capture.hasAfterPng() ? fetchImage(repo, wtPath, captureId, "after", keyAfter) : null,
+            capture.hasDiffPng() ? fetchImage(repo, wtPath, captureId, "diff", keyDiff) : null
+        }, imgs -> {
+            if (gen != diffGeneration || imgs == null) {
+                return;
+            }
+            if (imgs[0] != null) previewImageCache.put(keyBefore, imgs[0]);
+            if (imgs[1] != null) previewImageCache.put(keyAfter, imgs[1]);
+            if (imgs[2] != null) previewImageCache.put(keyDiff, imgs[2]);
+            diffViewer.setVisualPreviewImages(captureId, imgs[0], imgs[1], imgs[2]);
+        }, err -> {
+            // fail silently to wireframe / placeholder state
+        });
+    }
+
+    private BufferedImage fetchImage(String repo, String wtPath, String captureId, String kind, String cacheKey) {
+        BufferedImage cached = previewImageCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+        try {
+            VisualPreviewImageData data = host.client().getVisualPreviewImage(repo, wtPath, captureId, kind);
+            return decodePreviewImage(data);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private static BufferedImage decodePreviewImage(VisualPreviewImageData data) {
+        if (data == null || data.base64() == null || data.base64().isBlank()) {
+            return null;
+        }
+        try {
+            String raw = data.base64().strip();
+            int comma = raw.indexOf(',');
+            if (raw.startsWith("data:") && comma >= 0) {
+                raw = raw.substring(comma + 1);
+            }
+            byte[] bytes = Base64.getDecoder().decode(raw);
+            return ImageIO.read(new ByteArrayInputStream(bytes));
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String cacheKey(String captureId, String headSha, String kind) {
+        return captureId + ":" + headSha + ":" + kind;
+    }
+
+    /**
+     * Converts a worktree resource path (either a directory path or a {@code view.json} file path) into the
+     * canonical {@code com.inductiveautomation.perspective/views/.../view.json} path expected by the Gateway.
+     */
+    static String normalizePerspectiveResourcePath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return null;
+        }
+        String norm = rawPath.replace('\\', '/').strip();
+        String marker = "com.inductiveautomation.perspective/views/";
+        int idx = norm.toLowerCase(Locale.ROOT).indexOf(marker);
+        if (idx < 0) {
+            return null;
+        }
+        String tail = norm.substring(idx);
+        while (tail.endsWith("/")) {
+            tail = tail.substring(0, tail.length() - 1);
+        }
+        if (tail.length() <= marker.length()) {
+            return null;
+        }
+        if (tail.toLowerCase(Locale.ROOT).endsWith("/view.json")) {
+            return tail;
+        }
+        return tail + "/view.json";
     }
 
     public WorktreeResourceInfo selectedResource() {
@@ -335,55 +632,135 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return body;
     }
 
-    private void promote(String mode, String title, String message, String okText, String doneMessage, boolean offerCleanup) {
+    private void promote(String mode, String expectedSha, String title, String message, String okText,
+                         String doneMessage, boolean offerCleanup) {
         String path = worktreePath();
-        if (path == null) {
+        if (!canPromote()) {
             return;
         }
         JCheckBox cleanup = offerCleanup ? Ui.checkBox("Remove the worktree after promoting", false) : null;
         if (!GitDialogs.confirm(host.dialogParent(), title, confirmBody(message, cleanup), okText, false)) {
             return;
         }
+        // A refresh may have completed while the modal confirmation was open.
+        if (!path.equals(worktreePath()) || !canPromote()) {
+            return;
+        }
         final boolean cleanupWanted = cleanup != null && cleanup.isSelected();
         final String repo = host.repoId();
         SafetyDialogHelper.run(host.dialogParent(),
-            force -> host.client().promoteAgentWorktree(repo, path, mode, cleanupWanted, force),
+            force -> host.client().promoteAgentWorktree(repo, path, mode, expectedSha, cleanupWanted, force),
             r -> {
-                host.afterLiveFilesChanged(r, doneMessage);
-                if (r != null && r.ok() && cleanupWanted) {
-                    callbacks.close();
+                if (r != null && !r.ok() && SafetyDialogHelper.PROMOTE_ROLLED_BACK.equals(r.code())) {
+                    showFeedback(Banner.Kind.DANGER, "Promotion rolled back \u2014 live repository was restored. "
+                        + (r.message() == null ? "" : r.message()));
                 }
+                host.afterLiveFilesChanged(r, doneMessage);
             }, host::onError);
     }
 
+    private void showFeedback(Banner.Kind kind, String text) {
+        feedbackBanner.setKind(kind);
+        feedbackBanner.setText(text);
+        feedbackBanner.setVisible(true);
+        revalidate();
+        repaint();
+    }
+
+    public void validateWorktree() {
+        String path = worktreePath();
+        if (path == null) {
+            return;
+        }
+        String repo = host.repoId();
+        AsyncRunner.run(() -> host.client().validateWorktree(repo, path), report -> {
+            if (report == null) {
+                showFeedback(Banner.Kind.WARNING, "Validation returned no report.");
+                return;
+            }
+            List<ValidationIssue> issues = report.issues() == null ? List.of() : report.issues();
+            if (report.valid() && issues.isEmpty()) {
+                showFeedback(Banner.Kind.SUCCESS, "Validation passed \u2014 no syntax, JSON, or secret issues found.");
+            } else {
+                String summary = issues.stream().limit(3)
+                    .map(i -> (i.path() == null ? "" : Fmt.fileName(i.path()) + ": ") + i.message())
+                    .reduce((a, b) -> a + " | " + b).orElse("Validation reported errors.");
+                if (issues.size() > 3) {
+                    summary += " (+" + (issues.size() - 3) + " more)";
+                }
+                showFeedback(Banner.Kind.DANGER, Fmt.plural(issues.size(), "validation issue") + ": " + summary);
+            }
+        }, host::onError);
+    }
+
+    public void previewMerge() {
+        String path = worktreePath();
+        if (path == null) {
+            return;
+        }
+        String repo = host.repoId();
+        AsyncRunner.run(() -> host.client().mergePreview(repo, path), preview -> {
+            if (preview == null) {
+                showFeedback(Banner.Kind.WARNING, "Merge preview returned no result.");
+                return;
+            }
+            List<String> conflicts = preview.conflictPaths() == null ? List.of() : preview.conflictPaths();
+            List<String> overlaps = preview.siblingOverlaps() == null ? List.of() : preview.siblingOverlaps();
+            String base = preview.mergeBaseSha() == null ? "" : " (merge base " + shortSha(preview.mergeBaseSha()) + ")";
+            if (preview.clean() && conflicts.isEmpty() && overlaps.isEmpty()) {
+                showFeedback(Banner.Kind.SUCCESS, "Clean 3-way merge preview" + base + " \u2014 no conflicts or sibling overlaps.");
+            } else {
+                StringBuilder sb = new StringBuilder();
+                if (!conflicts.isEmpty()) {
+                    sb.append(Fmt.plural(conflicts.size(), "conflict")).append(": ")
+                        .append(String.join(", ", conflicts.subList(0, Math.min(3, conflicts.size()))));
+                }
+                if (!overlaps.isEmpty()) {
+                    if (sb.length() > 0) sb.append(" \u00b7 ");
+                    sb.append(Fmt.plural(overlaps.size(), "sibling overlap")).append(": ")
+                        .append(String.join(", ", overlaps.subList(0, Math.min(3, overlaps.size()))));
+                }
+                showFeedback(Banner.Kind.WARNING, "Merge preview" + base + " \u2014 " + sb);
+            }
+        }, host::onError);
+    }
+
+    public void approveCommit() {
+        if (info == null || worktreePath() == null || info.worktree().headSha() == null) {
+            return;
+        }
+        String repo = host.repoId();
+        String path = worktreePath();
+        String sha = info.worktree().headSha();
+        AsyncRunner.run(() -> host.client().approveAgentWorktree(repo, path, sha), r -> {
+            if (r != null && !r.ok()) {
+                SafetyDialogHelper.showBlock(host.dialogParent(), r);
+                showFeedback(Banner.Kind.DANGER, r.message() == null ? "Approval failed" : r.message());
+            } else {
+                showFeedback(Banner.Kind.SUCCESS, "Approved commit " + shortSha(sha) + " for merge to live.");
+            }
+            after(r, "Approved " + shortSha(sha));
+        }, host::onError);
+    }
+
     public void applyAndMerge() {
-        if (info == null) {
+        if (info == null || !isApprovedAtHead()) {
             return;
         }
         String branch = info.worktree().branch() == null ? info.worktree().name() : info.worktree().branch();
-        promote("merge", "Apply & Merge to Live",
-            "Merge " + branch + " into the live branch? The Gateway rescans and the open Designer project is reloaded "
-                + "when it has no unsaved edits.", "Apply & Merge", "Merged " + branch + " into live", true);
+        String expectedSha = info.meta().approvedSha();
+        promote("merge", expectedSha, "Apply & Merge to Live",
+            "Merge approved commit " + shortSha(expectedSha) + " from " + branch + " into the live branch? "
+                + "The Gateway rescans and the open Designer project is reloaded when it has no unsaved edits.",
+            "Apply & Merge", "Merged " + branch + " into live", true);
     }
 
     public void importResources() {
-        if (info == null) {
-            return;
-        }
-        promote("import", "Import Resources",
-            "Copy the " + Fmt.plural(resourceModel.getRowCount(), "changed resource") + " of "
-                + info.worktree().name() + " into the live Gateway files? Existing live files for these resources are "
-                + "overwritten.", "Import Resources", "Imported resources from " + info.worktree().name(), false);
+        host.toast(WorkspaceHost.ToastKind.INFO, LEGACY_MODE_DISABLED_TIP);
     }
 
     public void switchDesigner() {
-        if (info == null || info.worktree().branch() == null) {
-            return;
-        }
-        String branch = info.worktree().branch();
-        promote("switch", "Switch Designer to Branch",
-            "Check out " + branch + " in the live repository so this Designer shows the agent's work?",
-            "Switch", "Switched live files to " + branch, false);
+        host.toast(WorkspaceHost.ToastKind.INFO, LEGACY_MODE_DISABLED_TIP);
     }
 
     /** Result of the Push &amp; PR flow (push response, PR link, remote). */
@@ -593,7 +970,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         String path = worktreePath();
         SafetyDialogHelper.run(host.dialogParent(),
             force -> host.client().commitAgentWorktree(repo, path, message, null, null, markReady, force),
-            r -> after(r, markReady ? "Committed and marked READY" : "Committed in worktree"), host::onError);
+            r -> after(r, markReady ? "Committed and marked ready" : "Committed in worktree"), host::onError);
     }
 
     private void after(ActionResponse r, String ok) {
@@ -607,6 +984,22 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
 
     public GitButton getApplyButton() {
         return applyButton;
+    }
+
+    public GitButton getValidateButton() {
+        return validateButton;
+    }
+
+    public GitButton getMergePreviewButton() {
+        return mergePreviewButton;
+    }
+
+    public GitButton getApproveButton() {
+        return approveButton;
+    }
+
+    public Banner getFeedbackBanner() {
+        return feedbackBanner;
     }
 
     public GitButton getImportButton() {
@@ -650,6 +1043,9 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
     }
 
     public void dispose() {
+        info = null;
+        updateButtons();
+        diffGeneration++;
         diffViewer.dispose();
     }
 
@@ -700,7 +1096,7 @@ public final class AgentWorktreeReviewPanel extends JPanel implements Themed {
         return switch (comparison == null ? "" : comparison) {
             case "SAME" -> new GitThemePalette.PillColors(Ui.blend(p.success(), p.surface(), 0.14f), p.success(), p.success());
             case "MODIFIED" -> new GitThemePalette.PillColors(p.warningBg(), p.warningBorder(), p.warning());
-            case "ONLY_IN_WORKTREE" -> new GitThemePalette.PillColors(p.accentBg(), p.accent(), p.accent());
+            case "ONLY_IN_WORKTREE" -> p.pillColors("HEAD");
             case "ONLY_IN_LIVE" -> new GitThemePalette.PillColors(p.dangerBg(), p.dangerBorder(), p.danger());
             default -> new GitThemePalette.PillColors(p.surfaceElevated(), p.border(), p.textMuted());
         };

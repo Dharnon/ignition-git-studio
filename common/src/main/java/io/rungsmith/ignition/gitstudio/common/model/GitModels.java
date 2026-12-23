@@ -9,6 +9,12 @@ public final class GitModels {
     private GitModels() {
     }
 
+    public record WorktreeFileEntry(String path, long sizeBytes, String category, boolean binary) {}
+
+    public record WorktreeFileContent(
+        String worktreePath, String path, String content, boolean exists, boolean binary, long sizeBytes
+    ) {}
+
     public record EngineCapabilities(
         String engineType,      // "NATIVE_CLI" or "JGIT_EMBEDDED"
         String gitVersion,
@@ -253,7 +259,68 @@ public final class GitModels {
         long createdEpochSeconds,
         long updatedEpochSeconds,
         String baseBranch,
-        String note
+        String note,
+        String ownerPrincipal,
+        String worktreeId,
+        String baseSha,
+        Long leaseExpiresEpochSeconds,
+        String approvedSha,
+        String approvedBy,
+        Long approvedEpochSeconds,
+        String approvedBaseSha,
+        List<String> reservedResources
+    ) {
+        public AgentWorktreeMeta(
+            String agentName, String task, String status,
+            long createdEpochSeconds, long updatedEpochSeconds,
+            String baseBranch, String note
+        ) {
+            this(agentName, task, status, createdEpochSeconds, updatedEpochSeconds, baseBranch, note,
+                null, null, null, null, null, null, null, null, List.of());
+        }
+    }
+
+    public record ValidationIssue(
+        String path,
+        String rule,
+        int line,
+        int column,
+        String message
+    ) {}
+
+    public record ValidationReport(
+        boolean valid,
+        List<ValidationIssue> issues
+    ) {}
+
+    public record SecretFinding(
+        String path,
+        String rule,
+        int line,
+        String redactedMatch
+    ) {}
+
+    public record MergePreviewResult(
+        boolean clean,
+        String mergeBaseSha,
+        String liveHeadSha,
+        String worktreeHeadSha,
+        List<String> conflictPaths,
+        List<String> siblingOverlaps
+    ) {}
+
+    public record WorktreeFilePage(
+        List<WorktreeFileEntry> files,
+        int offset,
+        int limit,
+        int total,
+        boolean truncated
+    ) {}
+
+    public record KnownHostEntry(
+        String host,
+        String keyType,
+        String fingerprint
     ) {}
 
     public record AgentWorktreeInfo(
@@ -261,8 +328,19 @@ public final class GitModels {
         AgentWorktreeMeta meta,
         int aheadOfBase,
         List<WorktreeResourceInfo> changedResources,
-        boolean hasConflictsWithLive
-    ) {}
+        boolean hasConflictsWithLive,
+        MergePreviewResult mergePreview
+    ) {
+        public AgentWorktreeInfo(
+            WorktreeInfo worktree,
+            AgentWorktreeMeta meta,
+            int aheadOfBase,
+            List<WorktreeResourceInfo> changedResources,
+            boolean hasConflictsWithLive
+        ) {
+            this(worktree, meta, aheadOfBase, changedResources, hasConflictsWithLive, null);
+        }
+    }
 
     public record AgentClaimResponse(
         boolean ok,
@@ -333,5 +411,49 @@ public final class GitModels {
         String baseBranch,
         String compareUrl,
         String notes
+    ) {}
+
+    public record VisualPreviewMetrics(
+        int width,
+        int height,
+        int consoleErrors,
+        int qualityWarnings,
+        int horizontalOverflowPx,
+        double pixelDiffPercent,
+        long renderTimeMs
+    ) {}
+
+    public record VisualPreviewCapture(
+        String id,
+        String viewPath,
+        String resourcePath,
+        String viewport,
+        String headSha,
+        String baseSha,
+        boolean stale,
+        String renderer,
+        long capturedEpochSeconds,
+        String capturedBy,
+        boolean hasBeforePng,
+        boolean hasAfterPng,
+        boolean hasDiffPng,
+        VisualPreviewMetrics beforeMetrics,
+        VisualPreviewMetrics afterMetrics,
+        List<String> consoleErrorSamples,
+        String note
+    ) {}
+
+    public record VisualPreviewResponse(
+        String repoId,
+        String worktreePath,
+        String currentHeadSha,
+        List<VisualPreviewCapture> captures
+    ) {}
+
+    public record VisualPreviewImageData(
+        String id,
+        String kind,
+        String contentType,
+        String base64
     ) {}
 }

@@ -1,6 +1,11 @@
 package io.rungsmith.ignition.gitstudio.designer;
 
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ActionResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeInfo;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.AgentWorktreeMeta;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictFile;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictListResponse;
+import io.rungsmith.ignition.gitstudio.designer.ui.Pill;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DiffResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.PrLinkInfo;
 import io.rungsmith.ignition.gitstudio.designer.client.AsyncRunner;
@@ -110,10 +115,10 @@ class GitStudioV03UiTest {
         CompactSidebarPanel compact = workspace.getCompactSidebar();
         assertEquals(List.of(CompactSidebarPanel.SECTION_AGENTS, CompactSidebarPanel.SECTION_CHANGES,
             CompactSidebarPanel.SECTION_BRANCHES, CompactSidebarPanel.SECTION_COMMITS), compact.sectionKeys());
-        assertEquals("AGENT WORKTREES", compact.sectionTitle(CompactSidebarPanel.SECTION_AGENTS));
-        assertEquals("CHANGES", compact.sectionTitle(CompactSidebarPanel.SECTION_CHANGES));
-        assertEquals("BRANCHES", compact.sectionTitle(CompactSidebarPanel.SECTION_BRANCHES));
-        assertEquals("COMMITS", compact.sectionTitle(CompactSidebarPanel.SECTION_COMMITS));
+        assertEquals("Agent worktrees", compact.sectionTitle(CompactSidebarPanel.SECTION_AGENTS));
+        assertEquals("Changes", compact.sectionTitle(CompactSidebarPanel.SECTION_CHANGES));
+        assertEquals("Branches", compact.sectionTitle(CompactSidebarPanel.SECTION_BRANCHES));
+        assertEquals("Commits", compact.sectionTitle(CompactSidebarPanel.SECTION_COMMITS));
 
         assertEquals(2, compact.getAgentList().getModel().getSize());
         assertEquals(5, compact.getBranchList().getModel().getSize());
@@ -274,6 +279,156 @@ class GitStudioV03UiTest {
                 out.add(child);
             }
         }
+    }
+
+    @Test
+    void reviewWindowsTrackMergeAndCleanupIndependently() {
+        var ready = client.claudeWorktree();
+        var first = workspace.openReviewDialog(ready);
+        var second = workspace.openReviewDialog(ready);
+        var other = workspace.openReviewDialog(client.codexWorktree());
+        assertTrue(first.getApplyButton().isEnabled());
+        assertTrue(first.selectResource("Dashboards/AlarmBanner"));
+        first.getNoteField().setText("Draft note");
+        var meta = ready.meta();
+        var merged = new AgentWorktreeInfo(ready.worktree(),
+            new AgentWorktreeMeta(meta.agentName(), meta.task(), "MERGED", meta.createdEpochSeconds(),
+                meta.updatedEpochSeconds(), meta.baseBranch(), meta.note()), 0,
+            List.of(ready.changedResources().get(0), ready.changedResources().get(2)), false);
+        client.agentSnapshot = List.of(merged, client.codexWorktree());
+        first.applyAndMerge();
+        assertEquals(1, reloads.get());
+        for (var review : List.of(first, second)) {
+            assertEquals("MERGED", review.current().meta().status());
+            assertEquals(0, review.current().aheadOfBase());
+            assertTrue(V03TestSupport.all(review, Pill.class).stream().anyMatch(p -> "Merged".equals(p.getText())));
+            assertFalse(review.getApplyButton().isEnabled());
+            assertFalse(review.getSwitchButton().isEnabled());
+            assertFalse(review.getImportButton().isEnabled());
+            assertEquals(2, review.getResourceTable().getRowCount());
+        }
+        assertEquals("Draft note", first.getNoteField().getText());
+        assertEquals("Dashboards/AlarmBanner", first.selectedResource().displayName());
+        assertEquals("Dashboards/Overview", second.selectedResource().displayName());
+
+        client.agentSnapshot = List.of(client.codexWorktree());
+        workspace.refreshAll();
+        for (var review : List.of(first, second)) {
+            assertEquals("Merged and cleaned up", review.getTitleText());
+            assertNull(review.current());
+            assertNull(review.selectedResource());
+            assertEquals(0, review.getResourceTable().getRowCount());
+            assertFalse(review.getApplyButton().isEnabled());
+            assertFalse(review.getRemoveButton().isEnabled());
+        }
+        assertFalse(other.getApplyButton().isEnabled(), "unapproved codex worktree cannot merge");
+        assertFalse(other.getImportButton().isEnabled(), "legacy import disabled in v0.4.1");
+        assertFalse(other.getSwitchButton().isEnabled(), "legacy switch disabled in v0.4.1");
+    }
+
+    @Test
+    void v041ApprovalGatingAndReviewActionsWork() {
+        var codex = client.codexWorktree();
+        var review = workspace.openReviewDialog(codex);
+        assertFalse(review.getApplyButton().isEnabled(), "unapproved worktree cannot merge");
+        assertTrue(review.getApproveButton().isEnabled());
+        assertTrue(review.getValidateButton().isEnabled());
+        assertTrue(review.getMergePreviewButton().isEnabled());
+        assertFalse(review.getImportButton().isEnabled());
+        assertFalse(review.getSwitchButton().isEnabled());
+
+        review.getValidateButton().doClick();
+        assertTrue(client.calls().contains("agent.validate:" + MockGitStudioClient.CODEX_PATH));
+        assertTrue(review.getFeedbackBanner().isVisible());
+
+        review.getMergePreviewButton().doClick();
+        assertTrue(client.calls().contains("agent.mergePreview:" + MockGitStudioClient.CODEX_PATH));
+
+        review.getApproveButton().doClick();
+        assertTrue(client.calls().contains("agent.approve:" + MockGitStudioClient.CODEX_PATH + ":" + client.h1));
+    }
+
+    @Test
+    void failedLookupDoesNotReportCleanupAndSwitchingReposDetachesReviews() {
+        var review = workspace.openReviewDialog(client.claudeWorktree());
+        client.agentLookupFails = true;
+        workspace.refreshAll();
+        assertEquals("READY", review.current().meta().status());
+        client.agentLookupFails = false;
+        workspace.selectRepo("gateway-data");
+        workspace.refreshAll();
+        assertNull(review.current());
+        assertFalse(review.getApplyButton().isEnabled());
+    }
+
+    @Test
+    void closingReviewStopsItsRefreshesEvenWithoutANativeWindow() {
+        var review = workspace.openReviewDialog(client.claudeWorktree());
+        ((javax.swing.JButton) V03TestSupport.byName(review, "closeReviewButton")).doClick();
+        workspace.refreshAll();
+        assertNull(review.current());
+        assertFalse(review.getApplyButton().isEnabled());
+    }
+
+    @Test
+    void compactScrollbarsAreSevenPixelsAndMatchTheView() {
+        layout(380, 900);
+        var panes = V03TestSupport.all(workspace.getCompactSidebar(), javax.swing.JScrollPane.class);
+        assertFalse(panes.isEmpty());
+        for (var pane : panes) {
+            assertEquals(7, pane.getVerticalScrollBar().getPreferredSize().width);
+            assertEquals(7, pane.getHorizontalScrollBar().getPreferredSize().height);
+            assertEquals(pane.getViewport().getView().getBackground(), pane.getVerticalScrollBar().getBackground());
+        }
+    }
+
+    @Test
+    void jsonResultChecksSyntaxOnEveryEditAndBlocksInvalidSaves() {
+        var panel = workspace.getConflictPanel();
+        var file = new ConflictFile("view.JsOn", "View", "Example", "", "", "", "{", 0);
+        panel.setConflicts(new ConflictListResponse(workspace.repoId(), true,
+            List.of(file, MockGitStudioClient.sampleConflicts().get(1))));
+        var status = (Pill) V03TestSupport.byName(panel, "jsonStatus");
+        assertTrue(status.isVisible());
+        assertEquals("Invalid JSON", status.getText());
+        panel.resultArea().setText("{\"ok\":true}");
+        assertEquals("Valid JSON", status.getText());
+        assertNull(status.getToolTipText());
+        for (String invalid : List.of("", "{key:1}", "{} {}", "{\"key\":}")) {
+            panel.resultArea().setText(invalid);
+            assertEquals("Invalid JSON", status.getText());
+            assertFalse(status.getToolTipText().isBlank());
+        }
+        List<String> notices = new ArrayList<>();
+        GitDialogs.setPresenterForTests((parent, title, body, ok, danger, notice) -> {
+            assertTrue(notice);
+            notices.add(title);
+            return true;
+        });
+        panel.saveManual();
+        assertEquals(List.of("Invalid JSON"), notices);
+        assertFalse(client.calls().stream().anyMatch(c -> c.startsWith("conflicts.resolve:")));
+        panel.getFileList().setSelectedIndex(1);
+        assertFalse(status.isVisible());
+    }
+
+    @Test
+    void gatewayJsonRejectionKeepsManualResolutionForEditing() {
+        client.startMergeConflict();
+        var panel = workspace.getConflictPanel();
+        panel.refresh();
+        panel.resultArea().setText("{}");
+        client.resolutionFailure = new ActionResponse(false, "Invalid syntax", "INVALID_JSON", null, false, List.of(), List.of());
+        List<String> notices = new ArrayList<>();
+        GitDialogs.setPresenterForTests((parent, title, body, ok, danger, notice) -> {
+            notices.add(title + "/" + ok);
+            assertTrue(notice);
+            return true;
+        });
+        panel.saveManual();
+        assertEquals(List.of("Invalid JSON/OK"), notices);
+        assertEquals("{}", panel.resultArea().getText());
+        assertEquals(2, panel.conflictCount());
     }
 
     // ------------------------------------------------------------------ merge conflicts

@@ -273,6 +273,19 @@ export type ActionCode =
   | "WARNING_DESIGNERS_CONNECTED"
   | "WARNING_SENSITIVE"
   | "PROTECTED_MODE"
+  | "RBAC_DENIED"
+  | "WORKTREE_OWNERSHIP_DENIED"
+  | "SELF_APPROVAL_DENIED"
+  | "STALE_REVISION"
+  | "LEASE_EXPIRED"
+  | "RESOURCE_RESERVED"
+  | "INVALID_JSON"
+  | "VALIDATION_FAILED"
+  | "SECRET_DETECTED"
+  | "NOT_APPROVED"
+  | "PROMOTE_MODE_DISABLED"
+  | "PAYLOAD_TOO_LARGE"
+  | "PROMOTE_ROLLED_BACK"
   | "ERROR"
   | "MERGE_CONFLICT"
   | string;
@@ -301,6 +314,58 @@ export interface AgentWorktreeMeta {
   updatedEpochSeconds: number;
   baseBranch: string | null;
   note: string | null;
+  ownerPrincipal?: string | null;
+  worktreeId?: string | null;
+  baseSha?: string | null;
+  leaseExpiresEpochSeconds?: number | null;
+  approvedSha?: string | null;
+  approvedBy?: string | null;
+  approvedEpochSeconds?: number | null;
+  approvedBaseSha?: string | null;
+  reservedResources?: string[];
+}
+
+export interface ValidationIssue {
+  path: string;
+  rule: string;
+  line: number;
+  column: number;
+  message: string;
+}
+
+export interface ValidationReport {
+  valid: boolean;
+  issues: ValidationIssue[];
+}
+
+export interface MergePreviewResult {
+  clean: boolean;
+  mergeBaseSha: string | null;
+  liveHeadSha: string | null;
+  worktreeHeadSha: string | null;
+  conflictPaths: string[];
+  siblingOverlaps: string[];
+}
+
+export interface WorktreeFileEntry {
+  path: string;
+  sizeBytes: number;
+  category: string;
+  binary: boolean;
+}
+
+export interface WorktreeFilePage {
+  files: WorktreeFileEntry[];
+  offset: number;
+  limit: number;
+  total: number;
+  truncated: boolean;
+}
+
+export interface KnownHostEntry {
+  host: string;
+  keyType: string;
+  fingerprint: string;
 }
 
 export interface AgentWorktreeInfo {
@@ -310,6 +375,7 @@ export interface AgentWorktreeInfo {
   aheadOfBase: number;
   changedResources: WorktreeResourceInfo[];
   hasConflictsWithLive: boolean;
+  mergePreview?: MergePreviewResult | null;
 }
 
 export interface AgentClaimResponse {
@@ -381,6 +447,49 @@ export interface SemanticDiffResponse {
   supported: boolean;
   headline: string;
   changes: SemanticChange[];
+}
+
+/* ==================== v0.5: visual Perspective previews ==================== */
+
+export interface VisualPreviewMetrics {
+  width: number;
+  height: number;
+  consoleErrors: number;
+  qualityWarnings: number;
+  horizontalOverflowPx: number;
+  pixelDiffPercent: number;
+  renderTimeMs: number;
+}
+
+export interface VisualPreviewCapture {
+  id: string;
+  viewPath: string;
+  resourcePath: string;
+  viewport: string;
+  headSha: string;
+  baseSha: string | null;
+  stale: boolean;
+  renderer: string;
+  capturedEpochSeconds: number;
+  capturedBy: string;
+  hasBeforePng: boolean;
+  hasAfterPng: boolean;
+  hasDiffPng: boolean;
+  beforeMetrics: VisualPreviewMetrics | null;
+  afterMetrics: VisualPreviewMetrics | null;
+  consoleErrorSamples: string[];
+  note: string | null;
+  /** Optional inline URLs supplied only by standalone mockGateway mode. */
+  beforeImageUrl?: string;
+  afterImageUrl?: string;
+  diffImageUrl?: string;
+}
+
+export interface VisualPreviewResponse {
+  repoId: string;
+  worktreePath: string;
+  currentHeadSha: string;
+  captures: VisualPreviewCapture[];
 }
 
 export type PrProvider = "github" | "gitlab" | "bitbucket" | "azure" | "gitea" | "unknown" | string;

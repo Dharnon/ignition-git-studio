@@ -1,5 +1,9 @@
 package io.rungsmith.ignition.gitstudio.designer.ui;
 
+import com.inductiveautomation.ignition.common.gson.JsonParseException;
+import com.inductiveautomation.ignition.common.gson.JsonParser;
+import com.inductiveautomation.ignition.common.gson.stream.JsonReader;
+import com.inductiveautomation.ignition.common.gson.stream.JsonToken;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ActionResponse;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictFile;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ConflictListResponse;
@@ -32,6 +36,8 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.List;
 import java.util.Locale;
 
@@ -50,7 +56,7 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
     private final WorkspaceHost host;
     private final Runnable onClose;
 
-    private final JLabel titleLabel = Ui.title("Resolve Merge Conflicts");
+    private final JLabel titleLabel = Ui.title("Resolve merge conflicts");
     private final Pill countPill = Pill.danger("0 conflicts", null);
     private final GitButton completeButton;
     private final GitButton abortButton;
@@ -68,6 +74,12 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
     private final JLabel oursTitle = Ui.bold(Ui.label("Ours (Current)"));
     private final JLabel theirsTitle = Ui.bold(Ui.label("Theirs (Incoming)"));
     private final JLabel resultTitle = Ui.bold(Ui.label("Result"));
+    private String jsonError;
+    private final Pill jsonStatus = new Pill("", null, () -> {
+        GitThemePalette p = GitThemePalette.current();
+        return jsonError == null ? AgentUi.statusPill(p, "READY")
+            : new GitThemePalette.PillColors(p.dangerBg(), p.dangerBorder(), p.danger());
+    });
     private final JLabel markerHint = Ui.muted("");
     private final JPanel oursBar = Ui.panel(new BorderLayout(), Ui.Surface.ELEVATED);
     private final JPanel theirsBar = Ui.panel(new BorderLayout(), Ui.Surface.ELEVATED);
@@ -137,7 +149,7 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
         Ui.borderless(listScroll);
         JPanel listHead = Ui.panel(new BorderLayout(), Ui.Surface.ELEVATED);
         listHead.add(Ui.bold(Ui.label("Conflicting files")), BorderLayout.WEST);
-        listHead.putClientProperty("git.conflictListHead", Boolean.TRUE);
+        listHead.setBorder(Ui.pad(8, 12, 8, 12));
         JPanel listPanel = Ui.panel(new BorderLayout(), Ui.Surface.BG);
         listPanel.add(listHead, BorderLayout.NORTH);
         listPanel.add(listScroll, BorderLayout.CENTER);
@@ -169,6 +181,8 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
 
         JPanel resultLeft = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
         resultLeft.add(resultTitle);
+        jsonStatus.setName("jsonStatus");
+        resultLeft.add(jsonStatus);
         resultLeft.add(markerHint);
         resultBar.add(resultLeft, BorderLayout.WEST);
         JPanel resultPane = Ui.panel(new BorderLayout(), Ui.Surface.BG);
@@ -299,9 +313,8 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
                 updatingSelection = false;
             }
             showFile(listModel.get(target));
-            stateBanner.setKind(Banner.Kind.DANGER);
-            stateBanner.setText("Resolve " + (n == 1 ? "the conflicting file" : "all " + n + " conflicting files")
-                + ", then Complete Merge. Abort Merge restores the branch to its pre-merge state.");
+            stateBanner.setKind(Banner.Kind.NEUTRAL);
+            stateBanner.setText("Resolve each file, then complete the merge. Aborting restores the branch to its pre-merge state.");
             stateBanner.setVisible(true);
         } else {
             selected = null;
@@ -318,6 +331,7 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
 
     private void showEmpty() {
         selected = null;
+        updateJsonStatus();
         emptyTitle.setText(merging ? "All conflicts resolved" : "No merge conflicts");
         emptyDetail.setText(merging ? "Press Complete Merge to commit the merge." : "There is nothing to resolve right now.");
         detailCards.show(detailBody, "empty");
@@ -350,6 +364,7 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
         setText(oursArea, file.oursContent());
         setText(theirsArea, file.theirsContent());
         setText(resultArea, file.mergedContent() != null ? file.mergedContent() : file.oursContent());
+        updateJsonStatus();
         applyEditorTheme();
         for (JScrollPane sp : new JScrollPane[] {oursScroll, theirsScroll, resultScroll}) {
             sp.getVerticalScrollBar().setValue(0);
@@ -393,7 +408,29 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
         return n;
     }
 
+    private void updateJsonStatus() {
+        boolean json = selected != null && SyntaxConstants.SYNTAX_STYLE_JSON.equals(styleFor(selected.path()));
+        jsonStatus.setVisible(json);
+        jsonError = json ? jsonError(resultArea.getText()) : null;
+        jsonStatus.setText(jsonError == null ? "Valid JSON" : "Invalid JSON");
+        jsonStatus.setToolTipText(jsonError);
+    }
+
+    private static String jsonError(String content) {
+        if (content.isBlank()) return "The JSON document is empty.";
+        // Match Gateway validation. parseString alone accepts unquoted keys and comments.
+        try (JsonReader reader = new JsonReader(new StringReader(content))) {
+            reader.skipValue();
+            if (reader.peek() != JsonToken.END_DOCUMENT) return "Unexpected data after JSON value.";
+            JsonParser.parseString(content);
+            return null;
+        } catch (IOException | JsonParseException ex) {
+            return ex.getMessage() == null ? "Invalid JSON syntax." : ex.getMessage();
+        }
+    }
+
     private void onResultEdited() {
+        updateJsonStatus();
         SwingUtilities.invokeLater(this::highlightMarkers);
         updateButtons();
     }
@@ -451,6 +488,17 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
     }
 
     private void afterResolve(ActionResponse r, String what) {
+        SafetyDialogHelper.showBlock(this, r);
+        if (r != null && !r.ok() && r.code() != null) {
+            String code = r.code();
+            if (SafetyDialogHelper.INVALID_JSON.equals(code)
+                    || SafetyDialogHelper.SECRET_DETECTED.equals(code)
+                    || SafetyDialogHelper.VALIDATION_FAILED.equals(code)) {
+                stateBanner.setKind(Banner.Kind.DANGER);
+                stateBanner.setText(code + ": " + (r.message() == null ? "Fix the issue before saving." : r.message()));
+                stateBanner.setVisible(true);
+            }
+        }
         host.reportResult(r, what);
         if (r != null && r.ok()) {
             refresh();
@@ -473,6 +521,11 @@ public final class ConflictResolverPanel extends JPanel implements Themed {
     public void saveManual() {
         ConflictFile file = selected;
         if (file == null) {
+            return;
+        }
+        if (jsonError != null) {
+            GitDialogs.notice(this, "Invalid JSON", Ui.wrapped("Fix the Result before saving. " + jsonError, 400, Ui.Tone.TEXT));
+            resultArea.requestFocusInWindow();
             return;
         }
         String content = resultArea.getText();

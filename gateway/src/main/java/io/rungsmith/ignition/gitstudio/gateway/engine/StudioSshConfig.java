@@ -35,7 +35,7 @@ final class StudioSshConfig implements SshConfigStore, SshConfigStore.HostConfig
 
     public HostConfig lookup(String host, int port, String user) { return this; }
     public HostConfig lookupDefault(String host, int port, String user) { return this; }
-    public Map<String, String> getOptions() { return Map.of("StrictHostKeyChecking", "accept-new"); }
+    public Map<String, String> getOptions() { return Map.of("StrictHostKeyChecking", "yes"); }
     public Map<String, List<String>> getMultiValuedOptions() { return Map.of(); }
     public String getValue(String name) { return getOptions().get(name); }
     public List<String> getValues(String name) { return List.of(); }

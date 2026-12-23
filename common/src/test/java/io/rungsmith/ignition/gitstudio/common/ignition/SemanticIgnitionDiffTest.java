@@ -85,4 +85,58 @@ class SemanticIgnitionDiffTest {
         SemanticDiffResponse py = SemanticIgnitionDiff.diff("ignition/script-python/a/code.py", "x=1", "x=2");
         assertFalse(py.supported());
     }
+
+    @Test
+    void matchesTagsByNameAcrossReorderingAndReportsNestedProperties() {
+        String before = """
+            {"tags":[{"name":"Plant","tagType":"Folder","tags":[
+              {"name":"Line1","tagType":"UdtInstance","parameters":{"Unit":1},"tags":[
+                {"name":"CriticalCount","dataType":"Int4","valueSource":"opc","opcItemPath":"A",
+                 "documentation":"old","alarms":[{"priority":"Low"}],"expression":"1"}]},
+              {"name":"Other","tagType":"AtomicTag"}]}]}
+            """;
+        String after = """
+            {"tags":[{"name":"Plant","tagType":"Folder","tags":[
+              {"name":"Other","tagType":"AtomicTag"},
+              {"name":"Line1","tagType":"UdtType","parameters":{"Unit":2},"tags":[
+                {"name":"CriticalCount","dataType":"Int8","valueSource":"expr","opcItemPath":"B",
+                 "documentation":"new","alarms":[{"priority":"High"}],"expression":"2"}]}]}]}
+            """;
+        var diff = SemanticIgnitionDiff.diff("config/resources/provider/export.json", before, after);
+        assertEquals("Tags / UDTs", diff.resourceType());
+        assertEquals(8, diff.changes().size());
+        for (var change : diff.changes()) {
+            assertEquals("MODIFIED", change.kind());
+            assertEquals(change.property().equals("parameters.Unit") || change.property().equals("tagType")
+                    ? "Plant / Line1" : "Plant / Line1 / CriticalCount", change.target());
+        }
+    }
+
+    @Test
+    void indexesDuplicateTagsAndAddedAndRemovedSubtrees() {
+        String before = """
+            {"tags":[{"name":"A","dataType":"String"},{"name":"A","dataType":"Float4"},
+                     {"name":"Old","tagType":"UdtType","tags":[{"name":"Speed"}]}]}
+            """;
+        String after = before.replace("Float4", "Float8").replace("Old", "New").replace("UdtType", "Folder");
+        var changes = SemanticIgnitionDiff.diff("tags.json", before, after).changes();
+        assertEquals(5, changes.size());
+        assertEquals("A#2", changes.get(0).target());
+        assertEquals("dataType", changes.get(0).property());
+        assertTrue(changes.stream().anyMatch(c -> c.kind().equals("REMOVED") && c.target().equals("Old / Speed")));
+        assertTrue(changes.stream().anyMatch(c -> c.kind().equals("ADDED") && c.target().equals("New / Speed")));
+        assertEquals("UdtType", changes.get(1).oldValue());
+        assertEquals("Folder", changes.get(3).newValue());
+    }
+
+    @Test
+    void distinguishesGenericTagsAndPreservesRootMetadata() {
+        var generic = SemanticIgnitionDiff.diff("labels.json", "{}", "{\"tags\":[{\"name\":\"custom\"}]}");
+        assertEquals("JSON", generic.resourceType());
+        String tags = "{\"version\":1,\"tags\":[{\"name\":\"A\"},{\"name\":\"B\"}]}";
+        var diff = SemanticIgnitionDiff.diff("provider/tags.json", tags,
+                "{\"version\":2,\"tags\":[{\"name\":\"B\"},{\"name\":\"A\"}]}");
+        assertEquals(1, diff.changes().size());
+        assertEquals("version", diff.changes().get(0).property());
+    }
 }

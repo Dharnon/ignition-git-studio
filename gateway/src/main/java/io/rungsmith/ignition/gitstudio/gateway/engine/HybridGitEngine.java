@@ -88,6 +88,11 @@ public final class HybridGitEngine implements GitEngine {
     }
 
     @Override
+    public void resetHard(Path repoDir, String sha) throws Exception {
+        delegate.resetHard(repoDir, sha);
+    }
+
+    @Override
     public void stage(Path repoDir, List<String> paths) throws Exception {
         delegate.stage(repoDir, paths);
     }

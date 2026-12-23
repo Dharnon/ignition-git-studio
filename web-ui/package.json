@@ -1,6 +1,6 @@
 {
   "name": "ignition-git-studio-webui",
-  "version": "0.3.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Gateway React WebUI for Ignition Git Studio (Ignition 8.3 SystemJS UMD)",
   "scripts": {
@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@phosphor-icons/react": "^2.1.10",
     "react": "18.2.0",
     "react-dom": "18.2.0"
   },

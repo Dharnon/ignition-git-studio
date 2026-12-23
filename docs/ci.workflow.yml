@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+
+      - name: Verify Apache 2.0 LICENSE integrity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          text = Path("LICENSE").read_text(encoding="utf-8")
+          required_sections = [
+              "1. Definitions.",
+              "2. Grant of Copyright License.",
+              "3. Grant of Patent License.",
+              "4. Redistribution.",
+              "5. Submission of Contributions.",
+              "6. Trademarks.",
+              "7. Disclaimer of Warranty.",
+              "8. Limitation of Liability.",
+              "9. Accepting Warranty or Additional Liability.",
+          ]
+          for section in required_sections:
+              assert section in text, f"Missing LICENSE section: {section}"
+          count = text.count('"Legal Entity" shall mean')
+          assert count == 1, f'Expected exactly 1 occurrence of \'"Legal Entity" shall mean\', found {count}'
+          print("LICENSE integrity OK (Sections 1-9 present, no duplicated Definitions).")
+          PY
+
+      - name: Typecheck and build Web UI
+        working-directory: web-ui
+        run: npm ci && npm run typecheck && npm run build
+
+      - name: Run client tool tests
+        run: node --test tools/git-studio-clients.test.mjs
+
+      - name: Build and test Gradle modules
+        run: ./gradlew clean test build --console=plain
+
+      - name: Verify .modl packaging invariants
+        run: |
+          python3 - <<'PY'
+          import glob
+          import io
+          import zipfile
+
+          modls = sorted(glob.glob("build/IgnitionGitStudio*.modl"))
+          assert modls, "No build/IgnitionGitStudio*.modl artifact found"
+          modl_path = modls[0]
+          print(f"Inspecting {modl_path}")
+
+          forbidden_prefixes = ("slf4j-api", "gson", "bcprov")
+          with zipfile.ZipFile(modl_path, "r") as zf:
+              names = zf.namelist()
+              assert "module.xml" in names, "module.xml missing from .modl"
+              module_xml = zf.read("module.xml").decode("utf-8")
+              assert "<version>0.5.0</version>" in module_xml, f"module.xml does not contain version 0.5.0:\n{module_xml}"
+
+              for name in names:
+                  base = name.rsplit("/", 1)[-1].lower()
+                  for forbidden in forbidden_prefixes:
+                      assert not base.startswith(forbidden), f"Duplicated runtime jar bundled in .modl: {name}"
+
+              webui_jars = [n for n in names if n.startswith("web-ui") and n.endswith(".jar")]
+              assert webui_jars, "No web-ui*.jar found inside .modl"
+              with zipfile.ZipFile(io.BytesIO(zf.read(webui_jars[0])), "r") as wzf:
+                  assert "mounted/gitStudio.js" in wzf.namelist(), "mounted/gitStudio.js missing from web-ui jar"
+                  bundle = wzf.read("mounted/gitStudio.js").decode("utf-8")
+                  assert "jsx-runtime" not in bundle, "mounted/gitStudio.js must not reference jsx-runtime"
+
+          print(".modl packaging invariants OK.")
+          PY

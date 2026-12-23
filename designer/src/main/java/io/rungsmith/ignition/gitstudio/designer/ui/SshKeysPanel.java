@@ -1,14 +1,18 @@
 package io.rungsmith.ignition.gitstudio.designer.ui;
 
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.ActionResponse;
+import io.rungsmith.ignition.gitstudio.common.model.GitModels.KnownHostEntry;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.SshKeyInfo;
 import io.rungsmith.ignition.gitstudio.designer.client.AsyncRunner;
 
 import javax.swing.BorderFactory;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.TableCellRenderer;
@@ -41,15 +45,22 @@ public final class SshKeysPanel extends JPanel implements Themed {
     private final WorkspaceHost host;
     private final KeyModel model = new KeyModel();
     private final JTable table = Ui.table(model);
+    private final KnownHostModel knownHostModel = new KnownHostModel();
+    private final JTable knownHostTable = Ui.table(knownHostModel);
     private final GitButton generateButton;
     private final GitButton importButton;
     private final GitButton copyButton;
     private final GitButton deleteButton;
+    private final GitButton addKnownHostButton;
+    private final GitButton removeKnownHostButton;
     private final Pill countPill = Pill.neutral("0", null);
+    private final Pill knownHostCountPill = Pill.neutral("0", null);
     private final Banner hint = new Banner(Banner.Kind.INFO);
     private final JPanel toolbar = Ui.panel(new BorderLayout(), Ui.Surface.ELEVATED);
+    private final JPanel knownHostToolbar = Ui.panel(new BorderLayout(), Ui.Surface.ELEVATED);
 
     private int generation;
+    private int knownHostGeneration;
     private String lastCopiedPublicKey;
 
     public SshKeysPanel(WorkspaceHost host) {
@@ -111,15 +122,54 @@ public final class SshKeysPanel extends JPanel implements Themed {
         toolbar.add(left, BorderLayout.WEST);
         toolbar.add(right, BorderLayout.EAST);
 
-        hint.setText("Use an SSH key with git@host:org/repo.git remotes. Copy the PUBLIC key into GitHub / GitLab "
-            + "\u2192 Deploy keys; the private key stays on the Gateway.");
+        addKnownHostButton = Ui.button("Add Trusted Host", c -> GitIcons.plus(13, c), GitButton.Variant.DEFAULT, e -> addKnownHost());
+        removeKnownHostButton = Ui.button("Remove Host", c -> GitIcons.trash(13, c), GitButton.Variant.DANGER, e -> removeSelectedKnownHost());
+        addKnownHostButton.setName("addKnownHostButton");
+        removeKnownHostButton.setName("removeKnownHostButton");
+
+        knownHostTable.setAutoCreateColumnsFromModel(false);
+        knownHostTable.setRowHeight(30);
+        knownHostTable.setName("knownHostsTable");
+        knownHostTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        knownHostTable.setAutoResizeMode(JTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS);
+        String[] khTitles = {"Host", "Key type", "Fingerprint"};
+        int[] khWidths = {240, 160, 360};
+        KnownHostRenderer khRenderer = new KnownHostRenderer();
+        for (int i = 0; i < khTitles.length; i++) {
+            TableColumn col = new TableColumn(i, khWidths[i]);
+            col.setHeaderValue(khTitles[i]);
+            col.setCellRenderer(khRenderer);
+            knownHostTable.addColumn(col);
+        }
+        knownHostTable.getSelectionModel().addListSelectionListener(e -> updateButtons());
+
+        hint.setText("Strict host key checking is enabled. Copy the PUBLIC key into GitHub / GitLab "
+            + "\u2192 Deploy keys, and pin remote host keys under Trusted hosts below.");
         JScrollPane scroll = Ui.scroll(table);
         Ui.borderless(scroll);
+        JPanel keysPanel = Ui.panel(new BorderLayout(), Ui.Surface.BG);
         JPanel north = Ui.panel(new BorderLayout(), Ui.Surface.NONE);
         north.add(toolbar, BorderLayout.NORTH);
         north.add(hint, BorderLayout.CENTER);
-        add(north, BorderLayout.NORTH);
-        add(scroll, BorderLayout.CENTER);
+        keysPanel.add(north, BorderLayout.NORTH);
+        keysPanel.add(scroll, BorderLayout.CENTER);
+
+        JPanel khLeft = Ui.panel(new FlowLayout(FlowLayout.LEFT, 8, 0), Ui.Surface.NONE);
+        khLeft.add(Ui.bold(Ui.label("Trusted hosts")));
+        khLeft.add(knownHostCountPill);
+        JPanel khRight = Ui.panel(new FlowLayout(FlowLayout.RIGHT, 8, 0), Ui.Surface.NONE);
+        khRight.add(removeKnownHostButton);
+        khRight.add(addKnownHostButton);
+        knownHostToolbar.add(khLeft, BorderLayout.WEST);
+        knownHostToolbar.add(khRight, BorderLayout.EAST);
+        JScrollPane khScroll = Ui.scroll(knownHostTable);
+        Ui.borderless(khScroll);
+        JPanel knownHostsPanel = Ui.panel(new BorderLayout(), Ui.Surface.BG);
+        knownHostsPanel.add(knownHostToolbar, BorderLayout.NORTH);
+        knownHostsPanel.add(khScroll, BorderLayout.CENTER);
+
+        ProportionalSplitPane split = new ProportionalSplitPane(JSplitPane.VERTICAL_SPLIT, keysPanel, knownHostsPanel, 0.62);
+        add(split, BorderLayout.CENTER);
         updateButtons();
         applyTheme();
     }
@@ -138,6 +188,26 @@ public final class SshKeysPanel extends JPanel implements Themed {
                 host.onError(err);
             }
         });
+        final int khGen = ++knownHostGeneration;
+        AsyncRunner.run(() -> host.client().listKnownHosts(), entries -> {
+            if (khGen == knownHostGeneration) {
+                setKnownHosts(entries);
+            }
+        }, err -> {
+            if (khGen == knownHostGeneration) {
+                setKnownHosts(List.of());
+            }
+        });
+    }
+
+    /** Replaces the listed trusted host entries (also used by tests). */
+    public void setKnownHosts(List<KnownHostEntry> entries) {
+        knownHostModel.setRows(entries == null ? List.of() : entries);
+        knownHostCountPill.setText(String.valueOf(knownHostModel.getRowCount()));
+        if (knownHostModel.getRowCount() > 0 && knownHostTable.getSelectedRow() < 0) {
+            knownHostTable.getSelectionModel().setSelectionInterval(0, 0);
+        }
+        updateButtons();
     }
 
     /** Replaces the listed keys (also used by tests). */
@@ -164,6 +234,65 @@ public final class SshKeysPanel extends JPanel implements Themed {
         boolean sel = table.getSelectedRow() >= 0;
         copyButton.setEnabled(sel);
         deleteButton.setEnabled(sel);
+        removeKnownHostButton.setEnabled(knownHostTable.getSelectedRow() >= 0);
+    }
+
+    public KnownHostEntry selectedKnownHost() {
+        int row = knownHostTable.getSelectedRow();
+        return row < 0 || row >= knownHostModel.rows.size() ? null : knownHostModel.rows.get(row);
+    }
+
+    public void addKnownHost() {
+        JTextField hostField = new JTextField(28);
+        JComboBox<String> typeCombo = new JComboBox<>(new String[] {
+            "ssh-ed25519", "ecdsa-sha2-nistp256", "ssh-rsa"
+        });
+        JTextField keyField = new JTextField(36);
+        JPanel form = Ui.panel(new java.awt.GridBagLayout(), Ui.Surface.NONE);
+        java.awt.GridBagConstraints gbc = new java.awt.GridBagConstraints();
+        gbc.insets = new java.awt.Insets(4, 4, 4, 4);
+        gbc.anchor = java.awt.GridBagConstraints.WEST;
+        gbc.fill = java.awt.GridBagConstraints.HORIZONTAL;
+        gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0; form.add(Ui.label("Host"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1; form.add(hostField, gbc);
+        gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0; form.add(Ui.label("Key type"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1; form.add(typeCombo, gbc);
+        gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0; form.add(Ui.label("Base64 key"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1; form.add(keyField, gbc);
+        if (!GitDialogs.confirm(host.dialogParent(), "Add trusted SSH host", form, "Add Host", false)) {
+            return;
+        }
+        String h = hostField.getText().trim();
+        String t = String.valueOf(typeCombo.getSelectedItem());
+        String k = keyField.getText().trim();
+        if (h.isEmpty() || k.isEmpty()) {
+            host.toast(WorkspaceHost.ToastKind.WARNING, "Host and base64 public key are required");
+            return;
+        }
+        AsyncRunner.run(() -> host.client().addKnownHost(h, t, k), (ActionResponse r) -> {
+            host.reportResult(r, "Added trusted host " + h);
+            if (r != null && r.ok()) {
+                refresh();
+            }
+        }, host::onError);
+    }
+
+    public void removeSelectedKnownHost() {
+        KnownHostEntry entry = selectedKnownHost();
+        if (entry == null) {
+            return;
+        }
+        if (!GitDialogs.confirmText(host.dialogParent(), "Remove trusted host",
+            "Remove trusted SSH host \u201c" + entry.host() + "\u201d? Connections to it will fail until pinned again.",
+            "Remove", true)) {
+            return;
+        }
+        AsyncRunner.run(() -> host.client().removeKnownHost(entry.host()), (ActionResponse r) -> {
+            host.reportResult(r, "Removed trusted host " + entry.host());
+            if (r != null && r.ok()) {
+                refresh();
+            }
+        }, host::onError);
     }
 
     public SshKeyInfo selectedKey() {
@@ -278,8 +407,10 @@ public final class SshKeysPanel extends JPanel implements Themed {
         setOpaque(true);
         setBackground(p.bg());
         toolbar.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(p.border()), Ui.pad(7, 12, 7, 12)));
+        knownHostToolbar.setBorder(BorderFactory.createCompoundBorder(Ui.bottomLine(p.border()), Ui.pad(7, 12, 7, 12)));
         Ui.applyChildren(this);
         table.setRowHeight(34);
+        knownHostTable.setRowHeight(30);
         repaint();
     }
 
@@ -378,6 +509,78 @@ public final class SshKeysPanel extends JPanel implements Themed {
 
         private static String nz(String s) {
             return s == null ? "" : s;
+        }
+    }
+
+    private static final class KnownHostModel extends AbstractTableModel {
+        private List<KnownHostEntry> rows = List.of();
+
+        void setRows(List<KnownHostEntry> rows) {
+            this.rows = rows;
+            fireTableDataChanged();
+        }
+
+        @Override public int getRowCount() { return rows.size(); }
+
+        @Override public int getColumnCount() { return 3; }
+
+        @Override public Object getValueAt(int row, int column) { return rows.get(row); }
+    }
+
+    private static final class KnownHostRenderer extends JComponent implements TableCellRenderer {
+        private KnownHostEntry entry;
+        private int column;
+        private boolean selected;
+        private Color background = Color.WHITE;
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            this.entry = (KnownHostEntry) value;
+            this.column = column;
+            this.selected = isSelected;
+            GitThemePalette p = GitThemePalette.current();
+            this.background = isSelected ? p.selectionBg() : row % 2 == 0 ? p.surface() : Ui.blend(p.bg(), p.surface(), 0.4f);
+            return this;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            GitThemePalette p = GitThemePalette.current();
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                Ui.aa(g2);
+                g2.setColor(background);
+                g2.fillRect(0, 0, getWidth(), getHeight());
+                if (entry == null) {
+                    return;
+                }
+                int h = getHeight();
+                int x = 10;
+                Color fg = selected ? p.selectionFg() : p.text();
+                Color muted = selected ? Ui.blend(p.selectionFg(), p.selectionBg(), 0.7f) : p.textMuted();
+                switch (column) {
+                    case 0 -> {
+                        g2.setFont(GitThemePalette.uiFont(Font.BOLD, 12f));
+                        FontMetrics fm = g2.getFontMetrics();
+                        g2.setColor(fg);
+                        g2.drawString(Ui.ellipsizeEnd(fm, entry.host() == null ? "" : entry.host(), getWidth() - x - 8),
+                            x, (h - fm.getHeight()) / 2 + fm.getAscent());
+                    }
+                    case 1 -> Ui.drawPill(g2, x, (h - 18) / 2, 18, entry.keyType() == null ? "" : entry.keyType(), null,
+                        new GitThemePalette.PillColors(p.surfaceElevated(), p.border(), p.textMuted()),
+                        GitThemePalette.uiFont(Font.BOLD, 10.5f));
+                    default -> {
+                        g2.setFont(GitThemePalette.monoFont(Font.PLAIN, 11.5f));
+                        FontMetrics fm = g2.getFontMetrics();
+                        g2.setColor(muted);
+                        g2.drawString(Ui.ellipsizeEnd(fm, entry.fingerprint() == null ? "" : entry.fingerprint(),
+                            getWidth() - x - 8), x, (h - fm.getHeight()) / 2 + fm.getAscent());
+                    }
+                }
+            } finally {
+                g2.dispose();
+            }
         }
     }
 }

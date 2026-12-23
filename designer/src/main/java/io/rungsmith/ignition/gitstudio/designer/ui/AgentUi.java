@@ -83,7 +83,7 @@ public final class AgentUi {
     }
 
     public static Pill statusBadge(String status) {
-        return new Pill(status, null, () -> statusPill(GitThemePalette.current(), status));
+        return new Pill(Fmt.sentenceCase(status), null, () -> statusPill(GitThemePalette.current(), status));
     }
 
     /** Small filled status dot. */

@@ -83,7 +83,7 @@ public final class NativeGitCliEngine implements GitEngine {
                 String hosts = auth.knownHostsPath().toAbsolutePath().toString()
                         .replace("\\", "\\\\").replace("\"", "\\\"");
                 env.put("GIT_SSH_COMMAND", "ssh -F /dev/null -i " + quote(identity.toString())
-                        + " -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+                        + " -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
                         + " -o PreferredAuthentications=publickey -o "
                         + quote("UserKnownHostsFile=\"" + hosts + "\""));
                 if (auth.sshPassphrase() != null && !auth.sshPassphrase().isEmpty()) {
@@ -381,6 +381,11 @@ public final class NativeGitCliEngine implements GitEngine {
 
     public void abortMerge(Path p) throws Exception {
         git(p, "merge", "--abort");
+    }
+
+    @Override
+    public void resetHard(Path p, String sha) throws Exception {
+        git(p, "reset", "--hard", ref(sha));
     }
 
     private void paths(Path p, List<String> paths, String... cmd) throws Exception {

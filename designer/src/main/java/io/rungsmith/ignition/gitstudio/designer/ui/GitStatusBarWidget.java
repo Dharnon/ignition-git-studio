@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Compact pill mounted in the Designer's bottom status bar: {@code ⎇ main · ● 3 · 1 agent ready} (or {@code ✓ clean}).
+ * Compact pill mounted in the Designer's bottom status bar: branch, changes and agent status.
  * Clicking opens the Quick Switcher popup (branches, agent worktrees, quick commit, open Git Studio). Painted only with
  * {@link GitThemePalette} colours &mdash; no Look and Feel is ever installed.
  */
@@ -131,10 +131,10 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
         return null;
     }
 
-    /** Plain-text form of the pill, e.g. {@code ⎇ main · ● 3 · 1 agent ready} or {@code ⎇ main · ✓ clean}. */
+    /** Plain-text form of the pill, used for the tooltip. */
     public String getDisplayText() {
-        StringBuilder sb = new StringBuilder("\u2387 ").append(branchText()).append(" \u00b7 ");
-        sb.append(state.changed() > 0 ? "\u25cf " + state.changed() : "\u2713 clean");
+        StringBuilder sb = new StringBuilder(branchText()).append(" \u00b7 ");
+        sb.append(state.changed() > 0 ? state.changed() + " changed" : "clean");
         String agents = agentText();
         if (agents != null) {
             sb.append(" \u00b7 ").append(agents);
@@ -213,9 +213,6 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
                 new java.awt.geom.RoundRectangle2D.Float(0.5f, y + 0.5f, w - 1f, HEIGHT - 1f, HEIGHT, HEIGHT);
             g2.setColor(hover ? p.surfaceHover() : p.surfaceElevated());
             g2.fill(shape);
-            g2.setColor(hover ? p.accent() : p.border());
-            g2.setStroke(new BasicStroke(1f));
-            g2.draw(shape);
 
             Font font = font();
             g2.setFont(font);
@@ -269,7 +266,7 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
         JPopupMenu menu = new JPopupMenu();
         GitThemePalette p = GitThemePalette.current();
 
-        menu.add(header("Switch Branch"));
+        menu.add(header("Switch branch"));
         int shown = 0;
         for (BranchInfo b : state.branches()) {
             if (b.remote()) {
@@ -296,7 +293,7 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
         }
 
         menu.addSeparator();
-        menu.add(header("Agent Worktrees"));
+        menu.add(header("Agent worktrees"));
         if (state.agents().isEmpty()) {
             JMenuItem none = new JMenuItem("No agent worktrees");
             none.setEnabled(false);
@@ -304,7 +301,7 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
         }
         for (AgentWorktreeInfo info : state.agents()) {
             String status = AgentUi.status(info);
-            JMenuItem item = new JMenuItem(AgentUi.agent(info) + " \u00b7 " + AgentUi.task(info) + "   \u2014 " + status,
+            JMenuItem item = new JMenuItem(AgentUi.agent(info) + " \u00b7 " + AgentUi.task(info) + "   \u2014 " + Fmt.sentenceCase(status),
                 AgentUi.dot(AgentUi.statusColor(p, status), 10));
             item.setName("agent:" + AgentUi.agent(info));
             item.addActionListener(e -> {
@@ -334,7 +331,7 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
         menu.add(open);
         Ui.stylePopup(menu);
         for (java.awt.Component c : menu.getComponents()) {
-            if (c instanceof JMenuItem item && item.getText() != null && item.getText().startsWith("\u200b")) {
+            if (c instanceof JMenuItem item && Boolean.TRUE.equals(item.getClientProperty("git.header"))) {
                 item.setFont(GitThemePalette.uiFont(Font.BOLD, 10.5f));
             }
         }
@@ -342,7 +339,8 @@ public final class GitStatusBarWidget extends JComponent implements Themed {
     }
 
     private static JMenuItem header(String title) {
-        JMenuItem h = new JMenuItem("\u200b" + title.toUpperCase());
+        JMenuItem h = new JMenuItem(title);
+        h.putClientProperty("git.header", true);
         h.setEnabled(false);
         return h;
     }

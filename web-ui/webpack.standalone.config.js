@@ -17,7 +17,11 @@ class EmitStandaloneHtmlPlugin {
       padding: 0;
       width: 100%;
       height: 100%;
-      background: #14171c;
+      background: #21272a;
+    }
+    .igs-root {
+      height: 100vh !important;
+      min-height: 100vh !important;
     }
   </style>
 </head>

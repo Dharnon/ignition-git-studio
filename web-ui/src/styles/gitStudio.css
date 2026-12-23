@@ -3576,18 +3576,11 @@
 
 /* ---------- Curtain slider ---------- */
 
-.igs-root .igs-vdiff-slider-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 100%;
-}
-
 .igs-root .igs-vdiff-slider-frame {
   position: relative;
   width: 100%;
-  border-radius: 8px;
-  border: 1px solid var(--igs-border-subtle);
+  border: 0;
+  border-radius: 0;
   background: var(--igs-bg-input);
   overflow: hidden;
   cursor: ew-resize;
@@ -3635,26 +3628,13 @@
   box-shadow: var(--igs-shadow-md);
 }
 
-.igs-root .igs-vdiff-corner-label {
-  position: absolute;
-  top: 8px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(15, 20, 24, 0.78);
-  color: #f1f1f1;
-  font-size: 11px;
-  font-weight: 500;
-  pointer-events: none;
-}
-
-.igs-root .igs-vdiff-corner-label.is-left { left: 8px; }
-.igs-root .igs-vdiff-corner-label.is-right { right: 8px; }
-
 .igs-root .igs-vdiff-slider-control {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 2px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--igs-border-subtle);
+  background: var(--igs-tint);
 }
 
 .igs-root .igs-vdiff-slider-end {
@@ -3697,7 +3677,7 @@
 .igs-root .igs-vdiff-swatch.is-added { background: var(--igs-success); }
 .igs-root .igs-vdiff-swatch.is-modified { background: var(--igs-amber); }
 .igs-root .igs-vdiff-swatch.is-removed { background: var(--igs-danger); }
-.igs-root .igs-vdiff-swatch.is-diff-pixel { background: #e5484d; }
+.igs-root .igs-vdiff-swatch.is-diff-pixel { background: #f43f5e; }
 
 /* ---------- QA metrics strip ---------- */
 

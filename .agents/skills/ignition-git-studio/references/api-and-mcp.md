@@ -13,7 +13,7 @@ Requires Node.js 22+ (zero `npm install`).
   "mcpServers": {
     "ignition-git-studio": {
       "command": "node",
-      "args": ["/srv/factory/repos/ignition-git-studio/tools/git-studio-mcp.mjs"],
+      "args": ["/path/to/ignition-git-studio/tools/git-studio-mcp.mjs"],
       "env": {
         "IGNITION_URL": "http://127.0.0.1:8088",
         "IGNITION_API_TOKEN": "<your-ignition-8.3-api-token>",

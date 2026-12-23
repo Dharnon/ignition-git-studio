@@ -215,7 +215,7 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
           mcpServers: {
             "ignition-git-studio": {
               command: "node",
-              args: ["/srv/factory/repos/ignition-git-studio/tools/git-studio-mcp.mjs"],
+              args: ["/path/to/ignition-git-studio/tools/git-studio-mcp.mjs"],
               env: {
                 IGNITION_URL: origin,
                 IGNITION_API_TOKEN: "<your-ignition-api-token>",

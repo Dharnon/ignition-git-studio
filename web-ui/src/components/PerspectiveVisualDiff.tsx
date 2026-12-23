@@ -618,7 +618,11 @@ const CurtainSlider: React.FC<{
   }
 
   return (
-    <div className="igs-vdiff-slider-wrap">
+    <div className="igs-vdiff-card">
+      <div className="igs-vdiff-card-head">
+        <span className="igs-vdiff-card-title">Before</span>
+        <span className="igs-vdiff-card-title">After</span>
+      </div>
       <div
         ref={frameRef}
         className="igs-vdiff-slider-frame"
@@ -644,8 +648,6 @@ const CurtainSlider: React.FC<{
             draggable={false}
           />
         </div>
-        <span className="igs-vdiff-corner-label is-left">Before</span>
-        <span className="igs-vdiff-corner-label is-right">After</span>
         <div
           className="igs-vdiff-slider-divider"
           style={{ left: `${pct}%` }}

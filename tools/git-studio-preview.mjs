@@ -14,7 +14,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { diffPngBuffers } from './png-diff.mjs';
@@ -147,7 +147,7 @@ function detectChrome(explicit) {
     return explicit;
   }
   // Check Playwright cache first
-  const cacheBase = '/home/nacho/.cache/ms-playwright';
+  const cacheBase = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(homedir(), '.cache', 'ms-playwright');
   if (existsSync(cacheBase)) {
     try {
       const entries = readdirSync(cacheBase)

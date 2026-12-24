@@ -59,6 +59,8 @@ Resolve conflicts side by side with **Ours**, **Theirs**, and an editable **Resu
 
 ## Quickstart
 
+> **Installing via an AI agent?** Point it to the [production-safe installation skill](./.agents/skills/ignition-git-studio-install/SKILL.md) (handles running Gateways, backups, RBAC, and `protectedMode`).
+
 ### 1. Install on an Existing Ignition 8.3 Gateway
 
 1. Download `IgnitionGitStudio.modl` and `SHA256SUMS.txt` from [Release v0.5.0](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.0) and verify the checksum.

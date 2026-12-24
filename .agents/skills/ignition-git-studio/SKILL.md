@@ -16,6 +16,9 @@ other AI agents against an **Ignition 8.3.11+** Gateway running **Ignition Git S
 
 > **Security Requirement:** Run Ignition **8.3.11 or newer** (`CVE-2026-114938` / Java4Shell).
 > The Gateway logs a startup warning if running an older 8.3 build.
+>
+> **First-time install or Production Gateway?** Follow
+> [`ignition-git-studio-install`](../ignition-git-studio-install/SKILL.md) before connecting agents.
 
 ## Environment & Prerequisites
 

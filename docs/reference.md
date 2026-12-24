@@ -120,3 +120,43 @@ Additional controls enforced across REST and RPC:
 -Dgitstudio.allowLocalFileRemotes=false
 -Dgitstudio.allowPrivateRemotes=false
 ```
+
+---
+
+## Building, Testing & Code Signing
+
+Requirements: **JDK 17+**, **Node.js 22+**, and **npm**.
+
+```bash
+# Typecheck and build Gateway & standalone WebUI bundles
+cd web-ui && npm ci && npm run typecheck && npm run build && npm run build:standalone && cd ..
+
+# Run all Java unit/UI tests (:common, :gateway, :designer) and package .modl
+./gradlew clean test build
+
+# Run MCP, CLI, and png-diff tests
+node --test tools/git-studio-clients.test.mjs
+```
+
+Current automated suite: **163/163 passing** (`:common` 22, `:gateway` 48, `:designer` 88, Node 5).
+
+### Generating a Self-Signed Certificate & Signing `.modl`
+
+Credentials are always written **outside** the repository (default `$HOME/.config/ignition-git-studio/signing`, `0700`/`0600` permissions):
+
+```bash
+./scripts/generate-signing-cert.sh --out-dir "$HOME/.config/ignition-git-studio/signing"
+source "$HOME/.config/ignition-git-studio/signing/signing.env"
+./gradlew clean test build -PsignModl=true
+```
+
+Signed artifact output: `build/IgnitionGitStudio.modl` (unsigned build is emitted alongside as `build/IgnitionGitStudio.unsigned.modl`). To sign with a commercial CA code-signing certificate, pass the same Gradle properties or `IGNITION_SIGNING_*` env vars:
+
+```bash
+./gradlew clean test build -PsignModl=true \
+  -Pignition.signing.keystoreFile=/path/to/keystore.p12 \
+  -Pignition.signing.keystorePassword=... \
+  -Pignition.signing.certFile=/path/to/cert.p7b \
+  -Pignition.signing.certAlias=... \
+  -Pignition.signing.certPassword=...
+```

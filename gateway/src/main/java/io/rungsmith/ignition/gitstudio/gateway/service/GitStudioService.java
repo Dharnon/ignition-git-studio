@@ -35,7 +35,7 @@ import java.util.concurrent.locks.*;
 
 public final class GitStudioService {
     private static final Logger LOG = LoggerFactory.getLogger(GitStudioService.class);
-    private static final String MODULE_VERSION = "0.5.0";
+    private static final String MODULE_VERSION = "0.5.1";
     private static final Set<String> SECURITY_AUDIT_CODES = Set.of(
             "RBAC_DENIED", "WORKTREE_OWNERSHIP_DENIED", "SELF_APPROVAL_DENIED", "SECRET_DETECTED");
 

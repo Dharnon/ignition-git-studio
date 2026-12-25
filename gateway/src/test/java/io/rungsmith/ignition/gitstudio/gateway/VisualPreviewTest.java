@@ -353,7 +353,7 @@ class VisualPreviewTest {
     @Test
     void manifestReports050AndPreviewRoutes() throws Exception {
         var manifest = (AgentManifestResponse) service.execute("agent.manifest", new JsonObject(), agentA);
-        assertEquals("0.5.0", manifest.moduleVersion());
+        assertEquals("0.5.1", manifest.moduleVersion());
         assertTrue(manifest.endpoints().contains("/api/agent/worktree/previews"));
         assertTrue(manifest.endpoints().contains("/api/agent/worktree/preview-image-data"));
         assertTrue(manifest.endpoints().contains("/api/agent/worktree/preview"));

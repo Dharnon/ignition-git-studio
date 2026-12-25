@@ -6,7 +6,7 @@ import io.rungsmith.ignition.gitstudio.gateway.service.GitStudioService.CallerCo
 import java.util.*;
 
 /**
- * Deny-by-default central authorization matrix for Ignition Git Studio v0.5.0.
+ * Deny-by-default central authorization matrix for Ignition Git Studio v0.5.1.
  */
 public final class AccessPolicy {
     public enum PrincipalRole {

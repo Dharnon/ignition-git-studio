@@ -1,6 +1,6 @@
 # Production Hardening, Onboarding & Rollback Reference
 
-Detailed configuration reference for [`ignition-git-studio-install`](../SKILL.md) (v0.5.0).
+Detailed configuration reference for [`ignition-git-studio-install`](../SKILL.md) (v0.5.1).
 
 ---
 
@@ -91,7 +91,7 @@ services:
       - ./git-worktrees:/git-worktrees
 ```
 
-No `-Dignition.allowunsignedmodules=true` flag is required with the signed v0.5.0 release `.modl`.
+No `-Dignition.allowunsignedmodules=true` flag is required with the signed v0.5.1 release `.modl`.
 Trust **RungSmith Ignition Git Studio** once under **Platform → System → Modules**.
 
 ---
@@ -153,9 +153,9 @@ Studio credential files written by `repo.init`):
 
 ## 5. Windows vs. Linux Notes
 
-- **Linux / Docker (`8.3.6` E2E verified; `8.3.11+` recommended):** Primary tested environment for
-  `v0.5.0` (signed `.modl` loading, API/RBAC/audit, headless Perspective rendering, Designer Swing
-  snapshots).
+- **Linux / Docker (`8.3.6` & `8.3.11` E2E verified; `8.3.11+` recommended):** Primary tested environment for
+  `v0.5.1` (signed `.modl` loading, pure-Java JGit worktrees with no `git` CLI, concurrent
+  multi-agent MCP runs, API/RBAC/audit, headless Perspective rendering, Designer Swing snapshots).
 - **Windows Gateways (QA pending):** Before deploying to a Windows Production host, validate on a
   Windows **Staging** Gateway covering:
   - NTFS file locking during live project scans, checkouts, and merges with Designers open.

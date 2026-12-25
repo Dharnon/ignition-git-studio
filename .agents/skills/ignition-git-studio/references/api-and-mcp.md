@@ -1,4 +1,4 @@
-# Ignition Git Studio v0.5.0 — MCP, REST API & Security Reference
+# Ignition Git Studio v0.5.1 — MCP, REST API & Security Reference
 
 Detailed reference for the [`ignition-git-studio`](../SKILL.md) skill.
 
@@ -24,7 +24,7 @@ Requires Node.js 22+ (zero `npm install`).
 }
 ```
 
-### The 18 MCP Tools (`git-studio-mcp.mjs` v0.5.0)
+### The 18 MCP Tools (`git-studio-mcp.mjs` v0.5.1)
 
 `promote_worktree`, `allowInvalidJson`, `forceSensitive`, and `force` are intentionally **removed**
 from MCP agent tools. `repoId` is required on every repo-scoped call (either passed explicitly or
@@ -67,7 +67,7 @@ Minimum safe Gateway runtime: **Ignition 8.3.11+** (`CVE-2026-114938` / Java4She
 | `RELEASER` | Verified human session matching `releaserRoles` / `releaserActors` / legacy `promoteActors` | Live mutations, `agent.promote` (exact approved `approvedSha`), branch/merge/stash/remote ops, `rescan` |
 | `ADMIN` | Verified human session matching `adminRoles` / `adminActors` (or default when no allowlist property is set) | Implies `RELEASER` + `REVIEWER`, plus `repo.init`, low-level `worktree.*`, `remote.add`/`remove`, `ssh.*`, `ssh.knownHosts.*` |
 
-### Key v0.4.1 / v0.5.0 Routes
+### Key v0.4.1 / v0.5.1 Routes
 
 | Method & Path | Role | Notes |
 |---|---|---|

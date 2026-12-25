@@ -1,14 +1,14 @@
 ---
 name: ignition-git-studio-install
 description: >-
-  Safely install, upgrade, configure, initialize, verify, or roll back Ignition Git Studio (v0.5.0)
+  Safely install, upgrade, configure, initialize, verify, or roll back Ignition Git Studio (v0.5.1)
   on an Ignition 8.3 Gateway—including already-running Gateways, existing projects or Git
   repositories, shared staging servers, and Production environments. Use whenever the user asks an
   agent to install, set up, deploy, onboard, harden, or enable Ignition Git Studio, configure
   protectedMode or RBAC allowlists, or initialize Git tracking on an existing Ignition 8.3 project.
 ---
 
-# Ignition Git Studio — Safe Installation & Onboarding Skill (v0.5.0)
+# Ignition Git Studio — Safe Installation & Onboarding Skill (v0.5.1)
 
 Follow this runbook whenever installing or onboarding **Ignition Git Studio (`io.rungsmith.ignition.gitstudio`)**
 on an Ignition 8.3 Gateway. Treat **already-running** and **Production** Gateways as high-risk
@@ -31,7 +31,7 @@ Git, perform **read-only discovery** and confirm every item below:
     and recommend upgrading to **8.3.11+** before rolling out to shared or Production Gateways.
 - **Host OS:**
   - **Windows + Production** → **STOP and require Windows Staging validation first.** Automated QA
-    for `v0.5.0` has been verified on Linux/Docker; Windows Gateway QA (NTFS locking, path edges) is
+    for `v0.5.1` has been verified on Linux/Docker; Windows Gateway QA (NTFS locking, path edges) is
     still pending.
 - **Deployment topology:** bare-metal service, Docker container, Redundancy pair, or EAM-managed
   Agent/Controller.
@@ -90,7 +90,7 @@ Classify the Gateway into one tier:
 - Confirm free disk space under `<data>/git-worktrees` (size ≈ number of parallel worktrees ×
   project directory size).
 - Download `IgnitionGitStudio.modl` and `SHA256SUMS.txt` from
-  [GitHub Releases v0.5.0](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.0) and
+  [GitHub Releases v0.5.1](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.1) and
   verify integrity:
 
 ```bash
@@ -146,7 +146,7 @@ Follow the decision matrix in
 
 - On **Tier 1 / Tier 2** (skip write tokens on Tier 3 Production unless strictly read-only audit is
   approved), create a dedicated Ignition 8.3 API Key under **Platform → Security → API Keys**.
-  API tokens default strictly to the `AGENT` role (`blockApiTokenPromote=true`).
+  API tokens default strictly to the `AGENT` role (`blockApiTokenPromote=true`). On Ignition `8.3.11`, API tokens send `X-Ignition-API-Token: <name>:<key>` and require a custom Security Level (e.g. `Authenticated/GitStudioAgent` granted in Gateway `readPermissions`/`writePermissions`), since `ApiTokenManager` ignores `Authenticated/Roles/*` on API keys.
 - Pin `-Dgitstudio.agentAllowedRepos=project:<Name>` so tokens cannot touch unrelated projects.
 - Configure `tools/git-studio-mcp.mjs` (Node.js 22+, 0 deps, 18 hardened tools) with
   `IGNITION_URL`, `IGNITION_API_TOKEN`, and `IGNITION_DEFAULT_REPO` (never hardcode tokens in Git).
@@ -155,7 +155,7 @@ Follow the decision matrix in
 
 ### 6. Post-Install Read-Only Verification
 
-1. **Wrapper log:** confirm `io.rungsmith.ignition.gitstudio` (`0.5.0`) started with zero errors;
+1. **Wrapper log:** confirm `io.rungsmith.ignition.gitstudio` (`0.5.1`) started with zero errors;
    note any `CVE-2026-114938` version warning if below `8.3.11`.
 2. **Gateway WebUI:** open `/app/platform/git-studio` — verify repos load cleanly and confirm the
    **Protected** state appears on Tier 3 Production.

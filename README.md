@@ -4,14 +4,14 @@
 
 An open-source Git workbench built into both the Ignition Gateway web UI and the Designer so human engineers and parallel AI coding agents can collaborate on separate branches safely.
 
-[![Release v0.5.0](https://img.shields.io/badge/release-v0.5.0-2f855a)](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.0)
+[![Release v0.5.1](https://img.shields.io/badge/release-v0.5.1-2f855a)](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.1)
 [![Ignition 8.3+](https://img.shields.io/badge/Ignition-8.3%2B-308cda)](https://inductiveautomation.com/ignition/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![Signed .modl](https://img.shields.io/badge/.modl-signed-0d9488)](./docs/reference.md#building-testing--code-signing)
 
 ![Before and after Perspective render inside an Ignition 8.3.6 Gateway](./docs/screenshots/gateway-visual-sidebyside.png)
 
-**[Download v0.5.0](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.0)** · [Quickstart](#quickstart) · [AI Agents & MCP](#connect-ai-agents) · [Security Model](./docs/reference.md#security--governance-model) · [Full Reference](./docs/reference.md)
+**[Download v0.5.1](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.1)** · [Quickstart](#quickstart) · [AI Agents & MCP](#connect-ai-agents) · [Security Model](./docs/reference.md#security--governance-model) · [Full Reference](./docs/reference.md)
 
 ## How It Works
 
@@ -63,7 +63,7 @@ Resolve conflicts side by side with **Ours**, **Theirs**, and an editable **Resu
 
 ### 1. Install on an Existing Ignition 8.3 Gateway
 
-1. Download `IgnitionGitStudio.modl` and `SHA256SUMS.txt` from [Release v0.5.0](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.0) and verify the checksum.
+1. Download `IgnitionGitStudio.modl` and `SHA256SUMS.txt` from [Release v0.5.1](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.1) and verify the checksum.
 2. In the Gateway, open **Platform → System → Modules → Install or Upgrade a Module** and upload `IgnitionGitStudio.modl`.
 3. Trust the **RungSmith Ignition Git Studio** certificate once when prompted (no `-Dignition.allowunsignedmodules=true` flag required).
 4. Open **Platform → Git Studio** in the Gateway web UI or the **Git Studio** dock panel inside the Ignition Designer.
@@ -91,7 +91,7 @@ Open `http://127.0.0.1:9088/app/platform/git-studio` and trust the certificate o
 
 ### 3. Browser-Only Preview (No Ignition Required)
 
-Download `ignition-git-studio-v0.5.0-bundle.zip` from [Releases](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.0), extract it, and open `preview/index.html`—or build it from source:
+Download `ignition-git-studio-v0.5.1-bundle.zip` from [Releases](https://github.com/Dharnon/ignition-git-studio/releases/tag/v0.5.1), extract it, and open `preview/index.html`—or build it from source:
 
 ```bash
 cd web-ui && npm ci && npm run build:standalone
@@ -135,7 +135,7 @@ See [Building, Testing & Code Signing](./docs/reference.md#building-testing--cod
 ## Compatibility & Status
 
 - **Runtime:** Built against Ignition SDK `8.3.11` (`requiredIgnitionVersion` `8.3.0`; Free & Maker compatible). **8.3.11+** is recommended for production (CVE-2026-114938); older Gateways log a startup warning.
-- **Verified end-to-end:** Linux host + Docker `inductiveautomation/ignition:8.3.6` (signed `.modl` loaded without unsigned flag, real Perspective Chromium renders, API/RBAC/audit checks, Designer Swing snapshot suite).
+- **Verified end-to-end:** Linux host + Docker `inductiveautomation/ignition:8.3.6` and `inductiveautomation/ignition:8.3.11` (signed `.modl` loaded without unsigned flag, pure-Java JGit worktrees with no `git` CLI installed, concurrent multi-agent MCP runs, real Perspective Chromium renders, API/RBAC/audit checks, Designer Swing snapshot suite).
 - **Pending external items:** Windows Gateway QA has not yet been run; the release `.modl` uses a self-signed RungSmith RSA-3072 certificate (5-year validity, trusted once) until a commercial CA certificate is configured.
 - **CI workflow:** Staged at [`docs/ci.workflow.yml`](./docs/ci.workflow.yml) until pushed with GitHub `workflow` scope.
 

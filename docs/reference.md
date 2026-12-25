@@ -22,7 +22,7 @@ Auto-detects Chromium from `--chrome`, `$PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms
 
 ## AI Agent Integration (MCP Server, Skill & REST API)
 
-Ignition 8.3 supports scoped API Tokens via `X-Ignition-API-Token`.
+Ignition 8.3 supports scoped API Tokens via `X-Ignition-API-Token`. On Ignition `8.3.11`, API tokens send `X-Ignition-API-Token: <name>:<key>` and require a custom Security Level (for example `Authenticated/GitStudioAgent` granted in Gateway `readPermissions`/`writePermissions`), since Ignition's `ApiTokenManager` ignores `Authenticated/Roles/*` on API keys.
 
 ### Zero-Dependency MCP Server (18 Hardened Tools)
 
@@ -56,7 +56,7 @@ Point Claude Code, Codex, Gemini, or any shell-capable agent to [`.agents/skills
 
 | Method & Path | Minimum Role | Purpose |
 | --- | --- | --- |
-| `GET /agent/manifest` | Any | Module version (`0.5.0`), allowed `repoIds`, auth header, worktrees dir, routes |
+| `GET /agent/manifest` | Any | Module version (`0.5.1`), allowed `repoIds`, auth header, worktrees dir, routes |
 | `GET /agent/worktrees?repoId=...` | Any (`AGENT` owner-filtered) | Linked worktrees, metadata, `aheadOfBase`, changed resources, 3-way `mergePreview` |
 | `POST /agent/worktree/claim` | Any | Claim isolated branch and leased worktree with optional `reservedResources` |
 | `GET /agent/worktree/files` | Any (`AGENT` owner-only) | Paginated safe file list (`prefix`, `offset`, `limit` 1–500) |

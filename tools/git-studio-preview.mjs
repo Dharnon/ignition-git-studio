@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency Perspective Visual Preview Runner for Ignition Git Studio (v0.5.0).
+ * Zero-dependency Perspective Visual Preview Runner for Ignition Git Studio (v0.5.1).
  * Pure Node.js 22+ using headless Chromium over CDP and ./png-diff.mjs.
  */
 import { spawn, execFileSync } from 'node:child_process';
@@ -31,7 +31,7 @@ const VIEWPORT_PRESETS = {
   mobile: { name: 'mobile', width: 390, height: 844 },
 };
 
-const HELP = `Ignition Git Studio Visual Preview Runner v0.5.0 (zero-dependency, Node 22+)
+const HELP = `Ignition Git Studio Visual Preview Runner v0.5.1 (zero-dependency, Node 22+)
 
 Environment:
   IGNITION_URL             Gateway base URL (default: http://127.0.0.1:8088)

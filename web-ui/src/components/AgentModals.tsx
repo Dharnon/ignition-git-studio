@@ -255,11 +255,11 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
       }
     >
       <div className="igs-connect-intro">
-        Git Studio v0.4.0 lets agents list, read, write and delete files in isolated remote worktrees.
+        Git Studio v0.5.1 lets agents list, read, write, validate, preview, and commit files in isolated remote worktrees.
         No Docker bind mount is required.
       </div>
       <details className="igs-connect-details">
-        <summary>14 MCP tools</summary>
+        <summary>18 MCP tools</summary>
         <ul>
           <li><code>ignition_git_manifest</code></li>
           <li><code>ignition_git_repos</code></li>
@@ -269,12 +269,16 @@ export const ConnectAgentModal: React.FC<{ repoId: string; onClose: () => void }
           <li><code>ignition_git_read_worktree_file</code></li>
           <li><code>ignition_git_write_worktree_file</code></li>
           <li><code>ignition_git_delete_worktree_file</code></li>
+          <li><code>ignition_git_validate_worktree</code></li>
+          <li><code>ignition_git_merge_preview</code></li>
+          <li><code>ignition_git_renew_lease</code></li>
           <li><code>ignition_git_commit_worktree</code></li>
           <li><code>ignition_git_set_worktree_status</code></li>
           <li><code>ignition_git_diff_worktree</code></li>
           <li><code>ignition_git_semantic_diff</code></li>
           <li><code>ignition_git_conflicts</code></li>
-          <li><code>ignition_git_promote_worktree</code></li>
+          <li><code>ignition_git_list_visual_previews</code></li>
+          <li><code>ignition_git_upload_visual_preview</code></li>
         </ul>
       </details>
 

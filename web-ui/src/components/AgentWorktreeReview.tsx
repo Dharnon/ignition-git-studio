@@ -129,6 +129,9 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
   }, [repoId, wt.path, refreshToken]);
 
   useEffect(() => {
+    setResources(null);
+    setDiff(null);
+    setVisualPreviews([]);
     setSelected(null);
     setShowSame(false);
     setMessage("");
@@ -155,10 +158,15 @@ export const AgentWorktreeReview: React.FC<AgentWorktreeReviewProps> = ({
 
   // Keep a valid selection: default to the first changed resource.
   useEffect(() => {
-    if (selected && all.some((r) => r.relativePath === selected)) return;
+    if (
+      selected &&
+      all.some((r) => r.relativePath === selected && (showSame || r.liveComparison !== "SAME"))
+    ) {
+      return;
+    }
     const first = all.find((r) => r.liveComparison !== "SAME");
     setSelected(first ? first.relativePath : null);
-  }, [all, selected]);
+  }, [all, selected, showSame]);
 
   /* ---------- diff vs live ---------- */
   const loadDiff = useCallback(() => {

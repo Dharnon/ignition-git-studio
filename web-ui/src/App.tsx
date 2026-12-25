@@ -55,7 +55,7 @@ const REPO_KEY = "igs-active-repo";
 const VIEW_KEY = "igs-active-view";
 const SIDEBAR_KEY = "igs-sidebar-collapsed";
 const HIDE_META_KEY = "igs-hide-metadata";
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.5.1";
 
 function storageGet(key: string): string | null {
   try {

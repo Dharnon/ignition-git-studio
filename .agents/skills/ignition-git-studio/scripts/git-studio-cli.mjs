@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency CLI helper for Ignition Git Studio (v0.5.0).
+ * Zero-dependency CLI helper for Ignition Git Studio (v0.5.1).
  * Requires Node.js 22+. Works with any shell-capable AI agent without MCP setup.
  */
 import path from 'node:path';
@@ -15,7 +15,7 @@ const token = process.env.IGNITION_API_TOKEN || '';
 const defaultRepo = process.env.IGNITION_DEFAULT_REPO || '';
 const hostWorktreesDir = process.env.IGNITION_WORKTREES_HOST_DIR || '';
 
-const HELP = `Ignition Git Studio CLI v0.5.0 (zero-dependency, Node 22+)
+const HELP = `Ignition Git Studio CLI v0.5.1 (zero-dependency, Node 22+)
 
 Environment:
   IGNITION_URL                 Gateway base URL (default: http://127.0.0.1:8088)

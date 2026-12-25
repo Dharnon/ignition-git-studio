@@ -1,7 +1,7 @@
 ---
 name: ignition-git-studio
 description: >-
-  Connect an AI coding agent to an Ignition 8.3 Gateway running Ignition Git Studio (v0.5.0)
+  Connect an AI coding agent to an Ignition 8.3 Gateway running Ignition Git Studio (v0.5.1)
   to edit Ignition projects, Perspective views, Python scripts, Named Queries, tags/UDTs, and
   project resources safely in parallel inside isolated, leased Git worktrees. Use whenever the
   user asks an agent to work on Ignition 8.3 resources, claim a Git Studio worktree, validate
@@ -9,10 +9,10 @@ description: >-
   agents and Ignition Designer users.
 ---
 
-# Ignition Git Studio — Agent Workflow Skill (v0.5.0)
+# Ignition Git Studio — Agent Workflow Skill (v0.5.1)
 
 Use this skill to collaborate safely in parallel with human engineers in **Ignition Designer** and
-other AI agents against an **Ignition 8.3.11+** Gateway running **Ignition Git Studio v0.5.0**.
+other AI agents against an **Ignition 8.3.11+** Gateway running **Ignition Git Studio v0.5.1**.
 
 > **Security Requirement:** Run Ignition **8.3.11 or newer** (`CVE-2026-114938` / Java4Shell).
 > The Gateway logs a startup warning if running an older 8.3 build.
@@ -29,7 +29,7 @@ Required environment variables (ask the user if missing — never hardcode token
 - `IGNITION_DEFAULT_REPO` — Explicit target repoId (e.g. `project:PlantSCADA`). Required if `--repo` / `repoId` is omitted.
 - `IGNITION_WORKTREES_HOST_DIR` *(optional)* — Host path bind-mounted to `data/git-worktrees` in Docker.
 
-## Authorization & Safety Model (v0.5.0)
+## Authorization & Safety Model (v0.5.1)
 
 - **Deny-by-default RBAC:** Every API/RPC action maps to `AGENT`, `REVIEWER`, `RELEASER`, or `ADMIN`.
 - **API tokens default strictly to `AGENT`.** They can only access allowed project repos (`gateway-data` is hidden/blocked unless `-Dgitstudio.allowAgentGatewayData=true`), only see/edit worktrees they own, only edit allowed Ignition project resource paths, and cannot approve or promote commits.
@@ -89,7 +89,7 @@ CLI diff --repo project:PlantSCADA --worktree "$WT" \
   --path "ignition/named-query/OEE/Summary"
 ```
 
-#### Visual Preview Capture (Perspective Views, v0.5.0)
+#### Visual Preview Capture (Perspective Views, v0.5.1)
 
 Render isolated before/after/diff PNGs with headless Chromium + zero-dependency `png-diff.mjs`
 and attach them to the worktree for human review:

@@ -55,7 +55,7 @@ function request(method, path, fields) {
   return [method, '/data/git-studio/api/agent/worktree/' + path, fields, token];
 }
 
-test('MCP v0.5.0 advertises 18 hardened tools without promote or bypass flags', async t => {
+test('MCP v0.5.1 advertises 18 hardened tools without promote or bypass flags', async t => {
   const { calls, run } = await mockGateway(t);
   const sha = '0123456789abcdef0123456789abcdef01234567';
   const write = { ...file, content: 'print(1)\n', expectedHeadSha: sha };
@@ -99,7 +99,7 @@ test('MCP v0.5.0 advertises 18 hardened tools without promote or bypass flags', 
     })),
   ];
   const frames = await run(mcp, [], requests.map((r, id) => JSON.stringify({ jsonrpc: '2.0', id, ...r })).join('\n') + '\n');
-  assert.equal(frames[0].result.serverInfo.version, '0.5.0');
+  assert.equal(frames[0].result.serverInfo.version, '0.5.1');
   const toolList = frames[1].result.tools;
   assert.equal(toolList.length, 18);
   const names = toolList.map(tool => tool.name);
@@ -167,7 +167,7 @@ test('MCP validates nested visual preview metrics and rejects unknown fields', a
   assert.deepEqual(calls, []);
 });
 
-test('CLI forwards v0.5.0 commands, pagination, previews, and expectedHeadSha without exposing tokens', async t => {
+test('CLI forwards v0.5.1 commands, pagination, previews, and expectedHeadSha without exposing tokens', async t => {
   const { calls, run } = await mockGateway(t);
   const base = ['--worktree', tree.worktreePath];
   const target = [...base, '--path', file.path];

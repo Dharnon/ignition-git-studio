@@ -1,6 +1,6 @@
 {
   "name": "ignition-git-studio-webui",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Gateway React WebUI for Ignition Git Studio (Ignition 8.3 SystemJS UMD)",
   "scripts": {

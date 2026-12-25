@@ -9,6 +9,7 @@ import com.inductiveautomation.ignition.gateway.model.GatewayContext;
 
 import io.rungsmith.ignition.gitstudio.common.Constants;
 import io.rungsmith.ignition.gitstudio.common.model.GitModels.DesignerSessionInfo;
+import io.rungsmith.ignition.gitstudio.gateway.GitStudioGatewayHook;
 
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -89,7 +90,7 @@ public final class IgnitionSafetyGuard {
 
     public String version() {
         return Objects.requireNonNullElse(
-                GatewayContext.class.getPackage().getImplementationVersion(), "8.3.6");
+                GitStudioGatewayHook.resolveRuntimeIgnitionVersion(context), "8.3");
     }
 
     public String activeMode() {

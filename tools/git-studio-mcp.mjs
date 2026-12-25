@@ -213,7 +213,7 @@ async function handle(line) {
       response = {
         protocolVersion: versions.includes(params?.protocolVersion) ? params.protocolVersion : versions[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'ignition-git-studio', version: '0.5.0' },
+        serverInfo: { name: 'ignition-git-studio', version: '0.5.1' },
       };
       break;
     }

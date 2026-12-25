@@ -2319,7 +2319,7 @@ function handleGet(path: string, q: Params): unknown {
   if (path === "/overview") {
     const resp: OverviewResponse = {
       gatewayName: "Plant-GW-01",
-      ignitionVersion: "8.3.6",
+      ignitionVersion: "8.3.11",
       activeDeploymentMode: "dev",
       protectedMode: false,
       engine: {
@@ -2338,7 +2338,7 @@ function handleGet(path: string, q: Params): unknown {
 
   if (path === "/agent/manifest") {
     const resp: AgentManifestResponse = {
-      moduleVersion: "0.4.0",
+      moduleVersion: "0.5.1",
       apiBasePath: "/data/git-studio/api",
       authHeader: "X-Ignition-API-Token",
       worktreesBaseDir: "/usr/local/bin/ignition/data/git-worktrees",
@@ -2352,18 +2352,24 @@ function handleGet(path: string, q: Params): unknown {
         "GET  /agent/worktree/file?repoId=&worktreePath=&path=",
         "POST /agent/worktree/file",
         "POST /agent/worktree/delete-file",
+        "GET  /agent/worktree/validate?repoId=&worktreePath=",
+        "GET  /agent/worktree/merge-preview?repoId=&worktreePath=",
+        "POST /agent/worktree/renew-lease",
+        "GET  /agent/worktree/previews?repoId=&worktreePath=",
+        "POST /agent/worktree/preview",
         "POST /agent/worktree/commit",
         "POST /agent/worktree/status",
         "GET  /diff?repoId=&path=&worktreePath=",
         "GET  /diff/semantic?repoId=&path=&worktreePath=",
         "GET  /conflicts?repoId=",
-        "POST /agent/worktree/promote",
+        "POST /agent/worktree/approve (REVIEWER/ADMIN)",
+        "POST /agent/worktree/promote (RELEASER/ADMIN)",
       ],
       quickStartGuide: [
         "1. Claim a worktree: POST /agent/worktree/claim { repoId, agentName, task } returns its folder path.",
         "2. Edit files remotely via /agent/worktree/files and /agent/worktree/file (no bind mount needed).",
         "3. Commit: POST /agent/worktree/commit { repoId, worktreePath, message, markReady: true }.",
-        "4. A human reviews the diff vs live in Git Studio and merges, imports or switches.",
+        "4. A human reviews the visual & semantic diff in Git Studio, approves the commit SHA, and merges to live.",
       ].join("\n"),
     };
     return resp;

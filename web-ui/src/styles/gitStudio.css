@@ -1727,9 +1727,9 @@
 /* ==================== TOASTS ==================== */
 
 .igs-root .igs-toast-stack {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
   z-index: 9500;
   display: flex;
   flex-direction: column;
@@ -1742,18 +1742,13 @@
   align-items: flex-start;
   gap: 9px;
   padding: 10px 12px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--igs-bg-elevated);
-  border: 0;
-  box-shadow: var(--igs-shadow);
+  border: 1px solid var(--igs-border);
+  box-shadow: var(--igs-shadow-md);
   color: var(--igs-text);
   font-size: 12.5px;
 }
-
-.igs-root .igs-toast-success { border-left: 3px solid var(--igs-success); }
-.igs-root .igs-toast-warning { border-left: 3px solid var(--igs-amber); }
-.igs-root .igs-toast-error { border-left: 3px solid var(--igs-danger); }
-.igs-root .igs-toast-info { border-left: 3px solid var(--igs-accent); }
 
 .igs-root .igs-toast-content {
   flex: 1;
@@ -2546,8 +2541,10 @@
 }
 
 .igs-root .igs-review-note {
-  padding: 6px 10px;
-  border-left: 2px solid var(--igs-border);
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--igs-tint);
   color: var(--igs-text-muted);
   font-size: 12px;
   font-style: italic;
@@ -3097,7 +3094,6 @@
   padding: 9px 12px;
   border: none;
   border-bottom: 1px solid var(--igs-border-subtle);
-  border-left: 2px solid transparent;
   background: transparent;
   color: var(--igs-text);
   text-align: left;
@@ -3105,7 +3101,7 @@
 }
 
 .igs-root .igs-cf-item:hover { background: var(--igs-bg-hover); }
-.igs-root .igs-cf-item.is-selected { background: var(--igs-bg-active); border-left-color: var(--igs-accent); }
+.igs-root .igs-cf-item.is-selected { background: var(--igs-bg-active); }
 .igs-root .igs-cf-item.is-done .igs-res-name { color: var(--igs-text-muted); }
 
 .igs-root .igs-cf-status {
